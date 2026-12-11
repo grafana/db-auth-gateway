@@ -113,3 +113,77 @@ func TestPyroscopeQueryRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestPyroscopeAdHocProfilesRoutes(t *testing.T) {
+	tests := []struct {
+		method        string
+		path          string
+		expectedScope string
+		expectMatch   bool
+	}{
+		{"POST", "/adhocprofiles.v1.AdHocProfileService/Get", auth.ScopeProfilesAdHocRead, true},
+		{"POST", "/adhocprofiles.v1.AdHocProfileService/List", auth.ScopeProfilesAdHocRead, true},
+		{"POST", "/adhocprofiles.v1.AdHocProfileService/Diff", auth.ScopeProfilesAdHocRead, true},
+		{"POST", "/adhocprofiles.v1.AdHocProfileService/Upload", auth.ScopeProfilesAdHocWrite, true},
+
+		// Negative: wrong method or unrouted RPC
+		{"GET", "/adhocprofiles.v1.AdHocProfileService/Get", "", false},
+		{"POST", "/adhocprofiles.v1.AdHocProfileService/Delete", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			r, ok := findRoute(PyroscopeAdHocProfilesRoutes, tt.method, tt.path)
+			if tt.expectMatch && !ok {
+				t.Errorf("Match(%s %s): expected match but got none", tt.method, tt.path)
+				return
+			}
+			if !tt.expectMatch && ok {
+				t.Errorf("Match(%s %s): expected no match but got one", tt.method, tt.path)
+				return
+			}
+			if tt.expectMatch && r.Permission != tt.expectedScope {
+				t.Errorf("Match(%s %s): got scope=%q, want %q", tt.method, tt.path, r.Permission, tt.expectedScope)
+			}
+		})
+	}
+}
+
+func TestPyroscopeTenantSettingsRoutes(t *testing.T) {
+	tests := []struct {
+		method        string
+		path          string
+		expectedScope string
+		expectMatch   bool
+	}{
+		{"POST", "/settings.v1.SettingsService/Get", auth.ScopeProfilesConfigRead, true},
+		{"POST", "/settings.v1.SettingsService/Set", auth.ScopeProfilesConfigWrite, true},
+		{"POST", "/settings.v1.SettingsService/Delete", auth.ScopeProfilesConfigWrite, true},
+		{"POST", "/settings.v1.RecordingRulesService/GetRecordingRule", auth.ScopeProfilesConfigRead, true},
+		{"POST", "/settings.v1.RecordingRulesService/ListRecordingRules", auth.ScopeProfilesConfigRead, true},
+		{"POST", "/settings.v1.RecordingRulesService/UpsertRecordingRule", auth.ScopeProfilesConfigWrite, true},
+		{"POST", "/settings.v1.RecordingRulesService/DeleteRecordingRule", auth.ScopeProfilesConfigWrite, true},
+
+		// Negative: wrong method or unknown RPC
+		{"GET", "/settings.v1.SettingsService/Get", "", false},
+		{"POST", "/settings.v1.SettingsService/Unknown", "", false},
+		{"POST", "/settings.v1.CollectionRulesService/ListCollectionRules", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			r, ok := findRoute(PyroscopeTenantSettingsRoutes, tt.method, tt.path)
+			if tt.expectMatch && !ok {
+				t.Errorf("Match(%s %s): expected match but got none", tt.method, tt.path)
+				return
+			}
+			if !tt.expectMatch && ok {
+				t.Errorf("Match(%s %s): expected no match but got one", tt.method, tt.path)
+				return
+			}
+			if tt.expectMatch && r.Permission != tt.expectedScope {
+				t.Errorf("Match(%s %s): got scope=%q, want %q", tt.method, tt.path, r.Permission, tt.expectedScope)
+			}
+		})
+	}
+}
