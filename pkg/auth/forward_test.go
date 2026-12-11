@@ -4,12 +4,14 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/grafana/dskit/user"
 	"github.com/stretchr/testify/require"
 
 	"github.com/grafana/db-auth-gateway/pkg/middleware/clientip"
@@ -269,4 +271,53 @@ func TestForwardAuthenticator_HeadersForwarded(t *testing.T) {
 	if gotXFF != "10.0.0.1" {
 		t.Errorf("expected X-Forwarded-For '10.0.0.1', got %q", gotXFF)
 	}
+}
+
+func TestForwardAuthenticator_ProfilesAdminCacheAndExtraHeaders(t *testing.T) {
+	var callCount atomic.Int32
+	_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+		callCount.Add(1)
+		var body authRequestBody
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if body.RequiredScope != ScopeProfilesAdmin {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set(user.OrgIDHeaderName, "")
+		w.Header().Set("X-Custom-User-Id", "admin-42")
+		w.Header().Add("X-Audit-Tag", "ops")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+	})
+
+	a := NewForwardAuthenticator(ForwardConfig{URL: url, Timeout: 5 * time.Second, CacheTTL: time.Minute})
+	req, _ := http.NewRequest(http.MethodGet, "/admin", nil)
+	req.Header.Set("Authorization", "Bearer admin-token")
+	req.RemoteAddr = "1.2.3.4:5678"
+
+	for range 2 {
+		result, err := a.Authenticate(context.Background(), req, ScopeProfilesAdmin)
+		require.NoError(t, err)
+		require.True(t, result.IsTenantless())
+		require.Empty(t, result.TenantIDs())
+
+		extras := result.ExtraHeaders()
+		require.Equal(t, "admin-42", extras.Get("X-Custom-User-Id"))
+		require.Equal(t, []string{"ops"}, extras.Values("X-Audit-Tag"))
+		require.Empty(t, extras.Values(user.OrgIDHeaderName))
+		for _, k := range []string{"Content-Length", "Content-Type", "Date"} {
+			require.Empty(t, extras.Values(k), "expected %s to be stripped", k)
+		}
+	}
+
+	require.Equal(t, int32(1), callCount.Load())
+
+	// A cached admin grant must not satisfy a tenant scope for the same credentials.
+	_, err := a.Authenticate(context.Background(), req, ScopeProfilesRead)
+	require.ErrorIs(t, err, ErrForbidden)
+	require.Equal(t, int32(2), callCount.Load())
 }

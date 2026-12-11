@@ -142,6 +142,7 @@ type Config struct {
 	RequestTimeout                  time.Duration
 	ImportTimeout                   time.Duration
 	ExportTimeout                   time.Duration
+	PyroscopeAdminURL               string
 	PyroscopeDebugInfoUploadTimeout time.Duration
 	DialTimeout                     time.Duration
 
@@ -263,6 +264,7 @@ func (cfg *Config) RegisterFlags(f *flag.FlagSet) {
 		"gateway.export.timeout",
 		10*time.Minute,
 		"Timeout for export requests to the backend, set to <=0 to disable")
+	f.StringVar(&cfg.PyroscopeAdminURL, "gateway.pyroscope.admin-url", "", "Dedicated Pyroscope admin HTTP listener URL (Pyroscope only; not supported in trust mode; empty disables admin routes)")
 	f.DurationVar(&cfg.PyroscopeDebugInfoUploadTimeout,
 		"pyroscope.debug-info-upload.timeout",
 		2*time.Minute,
@@ -673,19 +675,7 @@ func (a *API) HealthChecker() *healthcheck.Checker {
 
 // validScope returns true if the permission string is a known auth scope constant or empty (unauthenticated).
 func validScope(permission string) bool {
-	switch permission {
-	case auth.ScopeMetricsRead, auth.ScopeMetricsWrite, auth.ScopeMetricsExport,
-		auth.ScopeLogsRead, auth.ScopeLogsWrite, auth.ScopeLogsDelete,
-		auth.ScopeRulesRead, auth.ScopeRulesWrite,
-		auth.ScopeAlertsRead, auth.ScopeAlertsWrite,
-		auth.ScopeProfilesRead, auth.ScopeProfilesWrite,
-		auth.ScopeProfilesAdHocRead, auth.ScopeProfilesAdHocWrite,
-		auth.ScopeProfilesConfigRead, auth.ScopeProfilesConfigWrite,
-		auth.ScopeTracesRead, auth.ScopeTracesWrite,
-		"":
-		return true
-	}
-	return false
+	return permission == "" || auth.IsKnownScope(permission)
 }
 
 // registerRoutes registers the provided slice of routes with the specified router and handler.
@@ -777,6 +767,10 @@ func (a *API) RegisterRoutes(r *mux.Router) error {
 	// Conditionally enable routing the encoded URL it is required for the ruler API but not for all backends
 	if a.cfg.MatchEncodedPaths {
 		r.UseEncodedPath()
+	}
+
+	if err := a.registerPyroscopeAdminRoutes(r); err != nil {
+		return err
 	}
 
 	if err := a.registerWriteRoutes(r, a.wrapHandlerWithWriteMiddleware(a.writeProxy)); err != nil {
@@ -933,36 +927,27 @@ func (a *API) timeoutMiddleware(r router.Route) middleware.Interface {
 }
 
 // authMiddleware returns an http.Handler that authenticates the request, strips
-// incoming auth headers, and injects X-Scope-OrgID before calling next.
+// incoming auth headers, and injects X-Scope-OrgID only for tenant routes.
 func (a *API) authMiddleware(permission string, next http.Handler) http.Handler {
+	tenantless := auth.IsTenantlessScope(permission)
+	requiresTenant := permission != "" && !tenantless
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		isGRPC := strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc")
-
 		result, err := a.auth.Authenticate(r.Context(), r, permission)
 		if err != nil {
-			if auth.IsUnauthorized(err) {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			if auth.IsForbidden(err) {
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
-			level.Error(a.logger).Log("msg", "auth error", "err", err)
-			http.Error(w, "authentication error", http.StatusBadGateway)
+			a.writeAuthError(w, err)
+			return
+		}
+		if result.IsTenantless() != tenantless || (requiresTenant && len(result.TenantIDs()) == 0) {
+			a.writeAuthError(w, auth.ErrForbidden)
 			return
 		}
 
-		// Clone request before modifying headers.
 		r = r.Clone(r.Context())
-
-		// Strip client-supplied auth-related headers; AuthResultHeaders is authoritative.
-		r.Header.Del("Authorization")
-		r.Header.Del(user.OrgIDHeaderName)
-		r.Header.Del(auth.LabelPolicyHeader)
-
-		for k, vs := range auth.AuthResultHeaders(result) {
-			r.Header[k] = vs
+		applyAuthHeaders(r.Header, result)
+		if tenantless {
+			next.ServeHTTP(w, r)
+			return
 		}
 
 		if isGRPC {
@@ -979,6 +964,28 @@ func (a *API) authMiddleware(permission string, next http.Handler) http.Handler 
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (a *API) writeAuthError(w http.ResponseWriter, err error) {
+	switch {
+	case auth.IsUnauthorized(err):
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	case auth.IsForbidden(err):
+		http.Error(w, "forbidden", http.StatusForbidden)
+	default:
+		level.Error(a.logger).Log("msg", "auth error", "err", err)
+		http.Error(w, "authentication error", http.StatusBadGateway)
+	}
+}
+
+func applyAuthHeaders(h http.Header, result auth.AuthResult) {
+	// AuthResultHeaders is authoritative for downstream auth headers.
+	h.Del("Authorization")
+	h.Del(user.OrgIDHeaderName)
+	h.Del(auth.LabelPolicyHeader)
+	for k, vs := range auth.AuthResultHeaders(result) {
+		h[k] = vs
+	}
 }
 
 // newReverseProxy builds an http.Handler that reverse-proxies to targetURL.

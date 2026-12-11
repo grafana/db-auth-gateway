@@ -90,7 +90,36 @@ always reflect the proxy's view of the request.
 | `403 Forbidden` | Proxy returns `403` to the client. |
 | Any other | Proxy returns `502 Bad Gateway` to the client. |
 
-### Response Headers (on 200)
+### Scopes without a tenant
+
+For a tenantless scope such as `profiles:admin`, a forward-auth `200` must
+include exactly one empty `X-Scope-OrgID` header (`X-Scope-OrgID:`) and must
+omit `X-Prom-Label-Policy`. The authorizer must check `requiredScope`
+independently of any tenant permissions before returning `200`.
+
+The gateway forwards client-supplied `X-Scope-OrgID` and `X-Prom-Label-Policy`
+to the auth service. It sends neither header to the tenantless backend, including
+the empty `X-Scope-OrgID` from the auth response. Other custom response headers are forwarded
+as usual. Successful responses follow normal `--forward-auth.cache-ttl` caching,
+keyed by `Authorization` and the required scope. Trust mode does not authorize
+tenantless scopes. Tenant-scoped routes still require a tenant.
+
+#### Pyroscope admin (`profiles:admin`)
+
+On the Pyroscope backend, set `-gateway.pyroscope.admin-url` to the dedicated
+Pyroscope admin HTTP listener origin to enable these routes. They are not
+supported in trust mode. Leave the URL unset to disable them.
+
+| Methods | Match | Paths |
+|---|---|---|
+| GET | Exact | `/admin`, `/api/v1/status/buildinfo`, `/api/swagger.json`, `/api/v1/status/config`, `/query-diagnostics`, `/ops/object-store/tenants` |
+| GET | Prefix | `/admin/`, `/static/`, `/assets/`, `/api/v1/status/config/`, `/query-diagnostics/`, `/ops/object-store/tenants/` |
+| GET, POST | Exact | `/metastore-nodes`, `/metastore-client-test` |
+| POST | Exact | `/query-diagnostics/api/import` |
+
+Configuration dumps can be sensitive; grant this scope only to trusted administrators.
+
+### Response Headers (on 200, tenant-scoped routes)
 
 | Header | Format | Required | Description |
 |---|---|---|---|
@@ -153,6 +182,7 @@ following values:
 |---|---|
 | `profiles:read` | Pyroscope query |
 | `profiles:write` | Pyroscope push |
+| `profiles:admin` | Tenantless Pyroscope administration. Grant only to trusted operators. |
 | `profiles-ad-hoc:read` | Pyroscope ad hoc profile reads |
 | `profiles-ad-hoc:write` | Pyroscope ad hoc profile uploads |
 | `profiles-config:read` | Pyroscope tenant settings and recording rule reads |
@@ -370,13 +400,17 @@ paths:
               requiredScope: logs:write
       responses:
         "200":
-          description: Request is allowed.
+          description: >
+            Request is allowed. Tenant-scoped routes require X-Scope-OrgID;
+            tenantless scopes (such as profiles:admin) require exactly one empty X-Scope-OrgID header
+            and must omit X-Prom-Label-Policy.
           headers:
             X-Scope-OrgID:
-              required: true
+              required: false
               description: >
-                One or more tenant IDs, pipe-separated in a single header
-                (dskit/backend-enterprise convention).
+                For tenant-scoped routes, one or more tenant IDs pipe-separated in a
+                single header (dskit/backend-enterprise convention). For tenantless
+                scopes such as profiles:admin, exactly one header with an empty value.
               schema:
                 type: string
               example: tenant-a|tenant-b
@@ -422,7 +456,7 @@ components:
             metrics:read, metrics:write, metrics:export,
             logs:read, logs:write, logs:delete,
             traces:read, traces:write,
-            profiles:read, profiles:write,
+            profiles:read, profiles:write, profiles:admin,
             profiles-ad-hoc:read, profiles-ad-hoc:write,
             profiles-config:read, profiles-config:write,
             rules:read, rules:write,

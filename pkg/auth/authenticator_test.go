@@ -319,6 +319,21 @@ func TestAuthResultHeaders(t *testing.T) {
 		assert.Equal(t, original.TenantIDs(), decoded.TenantIDs())
 		assert.Equal(t, original.LabelPolicies(), decoded.LabelPolicies())
 	})
+	t.Run("profiles:admin extra headers pass through without tenant headers", func(t *testing.T) {
+		extras := http.Header{
+			"X-Custom-User-Id":    {"admin-1"},
+			"X-Scope-OrgID":       {"hostile"},
+			"X-Prom-Label-Policy": {"hostile:policy"},
+		}
+		result := NewTenantlessResult(extras)
+		require.True(t, result.IsTenantless())
+		require.Empty(t, result.TenantIDs())
+
+		h := AuthResultHeaders(result)
+		assert.Equal(t, "admin-1", h.Get("X-Custom-User-Id"))
+		assert.Empty(t, h.Values("X-Scope-OrgID"))
+		assert.Empty(t, h.Values("X-Prom-Label-Policy"))
+	})
 }
 
 func TestNoopAuthenticator(t *testing.T) {
