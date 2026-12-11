@@ -64,7 +64,7 @@ sequenceDiagram
 | **Mimir** | HTTP/1.1 | `metrics:read`, `metrics:write`, `rules:read`, `rules:write` |
 | **Loki** | HTTP/1.1, WebSocket (tail) | `logs:read`, `logs:write`, `logs:delete`, `rules:read`, `rules:write` |
 | **Tempo** | HTTP/1.1, gRPC/h2c | `traces:read`, `traces:write` |
-| **Pyroscope** | HTTP/1.1, gRPC/h2c | `profiles:read`, `profiles:write` |
+| **Pyroscope** | HTTP/1.1, gRPC/h2c | `profiles:read`, `profiles:write`, `profiles-ad-hoc:read`, `profiles-ad-hoc:write`, `profiles-config:read`, `profiles-config:write` |
 | **OTLP unified** | HTTP/1.1, gRPC/h2c | Routes `/otlp/v1/*` to the appropriate backend |
 
 ## Request flow
@@ -108,6 +108,9 @@ checked in at [`cmd/db-auth-gateway/generated-help.txt`](cmd/db-auth-gateway/gen
 # Pyroscope
 --gateway.query.endpoint=http://query-frontend.pyroscope.svc:4040
 --gateway.distributor.endpoint=http://distributor.pyroscope.svc:4040
+# Optional dedicated Pyroscope tenant RPC upstreams:
+# --pyroscope.ad-hoc-profiles.endpoint=http://ad-hoc-profiles.pyroscope.svc:4040
+# --pyroscope.tenant-settings.endpoint=http://tenant-settings.pyroscope.svc:4040
 
 # Tempo
 --tempo.query.endpoint=http://query-frontend.tempo.svc:3200

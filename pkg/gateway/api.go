@@ -112,6 +112,9 @@ type Config struct {
 	LokiTailURL   string
 	LokiDeleteURL string
 
+	PyroscopeAdHocProfilesURL  string
+	PyroscopeTenantSettingsURL string
+
 	TempoQueryURL                   string
 	TempoGRPCWriteURL               string
 	TempoGRPCReadURL                string
@@ -196,6 +199,9 @@ func (cfg *Config) RegisterFlags(f *flag.FlagSet) {
 
 	f.StringVar(&cfg.LokiTailURL, "loki.tail.endpoint", "", "Loki tail endpoint to proxy WebSocket tail requests to.")
 	f.StringVar(&cfg.LokiDeleteURL, "loki.delete.endpoint", "", "Loki delete endpoint to proxy delete requests to.")
+
+	f.StringVar(&cfg.PyroscopeAdHocProfilesURL, "pyroscope.ad-hoc-profiles.endpoint", "", "Pyroscope ad hoc profiles endpoint URL.")
+	f.StringVar(&cfg.PyroscopeTenantSettingsURL, "pyroscope.tenant-settings.endpoint", "", "Pyroscope tenant settings and recording rules endpoint URL.")
 
 	f.StringVar(&cfg.TempoQueryURL, "tempo.query.endpoint", "", "tempo query endpoint to proxy requests to")
 	f.StringVar(&cfg.TempoGRPCWriteURL, "tempo.distributor.endpoint", "", "tempo distributor endpoint to proxy GRPC write requests to")
@@ -356,6 +362,9 @@ type API struct {
 	writeProxy     http.Handler
 	compactorProxy http.Handler
 
+	pyroscopeAdHocProfilesProxy  http.Handler
+	pyroscopeTenantSettingsProxy http.Handler
+
 	lokiTailProxy   http.Handler
 	lokiDeleteProxy http.Handler
 
@@ -473,6 +482,26 @@ func NewAPI(cfg Config, a auth.Authenticator, reg prometheus.Registerer, logger 
 	compactorProxy, err := newReverseProxy("compactor", cfg.CompactorURL, cfg.DialTimeout, logger)
 	if err != nil {
 		return nil, err
+	}
+
+	var pyroscopeAdHocProfilesProxy, pyroscopeTenantSettingsProxy http.Handler
+	if cfg.Backend == Pyroscope {
+		for _, upstream := range []struct {
+			name, url string
+			handler   *http.Handler
+		}{
+			{"pyroscope_ad_hoc_profiles_proxy", cfg.PyroscopeAdHocProfilesURL, &pyroscopeAdHocProfilesProxy},
+			{"pyroscope_tenant_settings_proxy", cfg.PyroscopeTenantSettingsURL, &pyroscopeTenantSettingsProxy},
+		} {
+			if upstream.url == "" {
+				continue
+			}
+			h, err := proxy.NewProxy(upstream.name, defaultProxyConfig.WithURL(upstream.url), logger, pm)
+			if err != nil {
+				return nil, fmt.Errorf("creating %s: %w", upstream.name, err)
+			}
+			*upstream.handler = h
+		}
 	}
 
 	lokiTailProxy, err := proxy.NewProxy("loki_tail_proxy", defaultProxyConfig.WithURL(cfg.LokiTailURL), logger, pm)
@@ -593,8 +622,10 @@ func NewAPI(cfg Config, a auth.Authenticator, reg prometheus.Registerer, logger 
 		writeProxy:     writeHandler,
 		compactorProxy: compactorProxy,
 
-		lokiTailProxy:   lokiTailProxy,
-		lokiDeleteProxy: lokiDeleteProxy,
+		pyroscopeAdHocProfilesProxy:  pyroscopeAdHocProfilesProxy,
+		pyroscopeTenantSettingsProxy: pyroscopeTenantSettingsProxy,
+		lokiTailProxy:                lokiTailProxy,
+		lokiDeleteProxy:              lokiDeleteProxy,
 
 		tempoQueryProxy:     tempoQueryProxy,
 		tempoGRPCWriteProxy: tempoGRPCWriteProxy,
@@ -648,6 +679,8 @@ func validScope(permission string) bool {
 		auth.ScopeRulesRead, auth.ScopeRulesWrite,
 		auth.ScopeAlertsRead, auth.ScopeAlertsWrite,
 		auth.ScopeProfilesRead, auth.ScopeProfilesWrite,
+		auth.ScopeProfilesAdHocRead, auth.ScopeProfilesAdHocWrite,
+		auth.ScopeProfilesConfigRead, auth.ScopeProfilesConfigWrite,
 		auth.ScopeTracesRead, auth.ScopeTracesWrite,
 		"":
 		return true
@@ -756,6 +789,17 @@ func (a *API) RegisterRoutes(r *mux.Router) error {
 
 	if err := a.registerQueryRoutes(r, a.queryProxy); err != nil {
 		return fmt.Errorf("unable to register query routes: %w", err)
+	}
+
+	if a.pyroscopeAdHocProfilesProxy != nil {
+		if err := a.registerRoutes(r, a.pyroscopeAdHocProfilesProxy, router.PyroscopeAdHocProfilesRoutes); err != nil {
+			return fmt.Errorf("unable to register Pyroscope ad hoc profile routes: %w", err)
+		}
+	}
+	if a.pyroscopeTenantSettingsProxy != nil {
+		if err := a.registerRoutes(r, a.pyroscopeTenantSettingsProxy, router.PyroscopeTenantSettingsRoutes); err != nil {
+			return fmt.Errorf("unable to register Pyroscope tenant settings routes: %w", err)
+		}
 	}
 
 	if err := a.registerRulerRoutes(r, a.ruleProxy); err != nil {
@@ -873,10 +917,12 @@ func (a *API) wrapHandlerWithWriteMiddleware(handler http.Handler) http.Handler 
 func (a *API) timeoutMiddleware(r router.Route) middleware.Interface {
 	switch r.Permission {
 	case auth.ScopeMetricsRead, auth.ScopeAlertsRead, auth.ScopeRulesRead,
-		auth.ScopeTracesRead, auth.ScopeLogsRead, auth.ScopeProfilesRead:
+		auth.ScopeTracesRead, auth.ScopeLogsRead, auth.ScopeProfilesRead,
+		auth.ScopeProfilesAdHocRead, auth.ScopeProfilesConfigRead:
 		return a.readTimeoutMiddleware
 	case auth.ScopeMetricsWrite, auth.ScopeAlertsWrite, auth.ScopeRulesWrite,
-		auth.ScopeTracesWrite, auth.ScopeLogsWrite, auth.ScopeLogsDelete, auth.ScopeProfilesWrite:
+		auth.ScopeTracesWrite, auth.ScopeLogsWrite, auth.ScopeLogsDelete, auth.ScopeProfilesWrite,
+		auth.ScopeProfilesAdHocWrite, auth.ScopeProfilesConfigWrite:
 		return a.writeTimeoutMiddleware
 	case auth.ScopeMetricsExport:
 		return a.exportTimeoutMiddleware

@@ -36,6 +36,11 @@ const (
 	ScopeProfilesRead  = "profiles:read"
 	ScopeProfilesWrite = "profiles:write"
 
+	ScopeProfilesAdHocRead   = "profiles-ad-hoc:read"
+	ScopeProfilesAdHocWrite  = "profiles-ad-hoc:write"
+	ScopeProfilesConfigRead  = "profiles-config:read"
+	ScopeProfilesConfigWrite = "profiles-config:write"
+
 	ScopeRulesRead  = "rules:read"
 	ScopeRulesWrite = "rules:write"
 
