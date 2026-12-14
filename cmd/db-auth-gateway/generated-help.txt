@@ -1,8 +1,10 @@
 Usage of ./bin/db-auth-gateway:
   -auth.type string
-    	Authentication type. Supported values: trust, forward_auth. When set to forward_auth, forward-auth.url is required (default "trust")
+    	Authentication type. Supported values: trust, forward_auth, basic. When set to forward_auth, forward-auth.url is required; when set to basic, basic-auth.config-file is required (default "trust")
   -backend string
     	Determine if the backend is mimir, loki, pyroscope, or tempo (default "mimir")
+  -basic-auth.config-file string
+    	Path to the YAML user configuration (required when auth.type=basic)
   -client-ip-middleware.enabled
     	Flag used to enable the Client IP Middleware.
   -client-ip-middleware.extractor-type value

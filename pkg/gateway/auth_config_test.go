@@ -35,6 +35,19 @@ func TestNewAuthenticator_ForwardMissingURL(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid forward-auth.url")
 }
 
+func TestNewAuthenticator_BasicRequiresConfigFile(t *testing.T) {
+	var cfg AuthConfig
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	cfg.RegisterFlags(fs)
+	require.NoError(t, fs.Parse([]string{"-auth.type=basic"}))
+	a, err := NewAuthenticator(cfg)
+	require.ErrorContains(t, err, "basic-auth.config-file is required")
+	require.Nil(t, a)
+
+	require.NoError(t, fs.Parse([]string{"-basic-auth.config-file=users.yaml"}))
+	require.Equal(t, "users.yaml", cfg.Basic.ConfigFile)
+}
+
 func TestNewAuthenticator_InvalidType(t *testing.T) {
 	a, err := NewAuthenticator(AuthConfig{Type: "bogus"})
 	require.Error(t, err)
