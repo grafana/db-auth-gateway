@@ -1,6 +1,6 @@
 module github.com/grafana/db-auth-gateway
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/felixge/httpsnoop v1.1.0
