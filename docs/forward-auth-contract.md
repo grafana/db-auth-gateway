@@ -153,6 +153,31 @@ following values:
 |---|---|
 | `profiles:read` | Pyroscope query |
 | `profiles:write` | Pyroscope push |
+| `profiles-ad-hoc:read` | Pyroscope ad hoc profile reads |
+| `profiles-ad-hoc:write` | Pyroscope ad hoc profile uploads |
+| `profiles-config:read` | Pyroscope tenant settings and recording rule reads |
+| `profiles-config:write` | Pyroscope tenant settings and recording rule mutations |
+
+### Pyroscope tenant RPCs
+
+All entries below are exact `POST` routes. Each method is appended to the
+listed service path with `/`. The routes are enabled only with
+`--backend=pyroscope` and the corresponding upstream endpoint configured.
+There is no fallback to the query, distributor, or ruler endpoint.
+
+| Service path | RPC methods | Exact `requiredScope` | Upstream flag |
+|---|---|---|---|
+| `/adhocprofiles.v1.AdHocProfileService` | `Get`, `List`, `Diff` | `profiles-ad-hoc:read` | `--pyroscope.ad-hoc-profiles.endpoint` |
+| `/adhocprofiles.v1.AdHocProfileService` | `Upload` | `profiles-ad-hoc:write` | `--pyroscope.ad-hoc-profiles.endpoint` |
+| `/settings.v1.SettingsService` | `Get` | `profiles-config:read` | `--pyroscope.tenant-settings.endpoint` |
+| `/settings.v1.SettingsService` | `Set`, `Delete` | `profiles-config:write` | `--pyroscope.tenant-settings.endpoint` |
+| `/settings.v1.RecordingRulesService` | `GetRecordingRule`, `ListRecordingRules` | `profiles-config:read` | `--pyroscope.tenant-settings.endpoint` |
+| `/settings.v1.RecordingRulesService` | `UpsertRecordingRule`, `DeleteRecordingRule` | `profiles-config:write` | `--pyroscope.tenant-settings.endpoint` |
+
+Authorize against the exact scope: read does not grant write, write does not
+grant read, and neither `profiles:read` nor `profiles:write` grants any of these
+scopes. The configured `--pyroscope.tenant-settings.endpoint` upstream must have
+recording rules enabled if `RecordingRulesService` RPCs are used.
 
 ### Rules and Alerts
 
@@ -398,6 +423,8 @@ components:
             logs:read, logs:write, logs:delete,
             traces:read, traces:write,
             profiles:read, profiles:write,
+            profiles-ad-hoc:read, profiles-ad-hoc:write,
+            profiles-config:read, profiles-config:write,
             rules:read, rules:write,
             alerts:read, alerts:write.
           example: logs:write
