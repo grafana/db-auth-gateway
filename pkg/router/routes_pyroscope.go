@@ -4,6 +4,23 @@ package router
 
 import "github.com/grafana/db-auth-gateway/pkg/auth"
 
+var PyroscopeAdHocProfilesRoutes = []Route{
+	NewRoute("/adhocprofiles.v1.AdHocProfileService/Get", []string{"POST"}, auth.ScopeProfilesAdHocRead),
+	NewRoute("/adhocprofiles.v1.AdHocProfileService/List", []string{"POST"}, auth.ScopeProfilesAdHocRead),
+	NewRoute("/adhocprofiles.v1.AdHocProfileService/Diff", []string{"POST"}, auth.ScopeProfilesAdHocRead),
+	NewRoute("/adhocprofiles.v1.AdHocProfileService/Upload", []string{"POST"}, auth.ScopeProfilesAdHocWrite),
+}
+
+var PyroscopeTenantSettingsRoutes = []Route{
+	NewRoute("/settings.v1.SettingsService/Get", []string{"POST"}, auth.ScopeProfilesConfigRead),
+	NewRoute("/settings.v1.SettingsService/Set", []string{"POST"}, auth.ScopeProfilesConfigWrite),
+	NewRoute("/settings.v1.SettingsService/Delete", []string{"POST"}, auth.ScopeProfilesConfigWrite),
+	NewRoute("/settings.v1.RecordingRulesService/GetRecordingRule", []string{"POST"}, auth.ScopeProfilesConfigRead),
+	NewRoute("/settings.v1.RecordingRulesService/ListRecordingRules", []string{"POST"}, auth.ScopeProfilesConfigRead),
+	NewRoute("/settings.v1.RecordingRulesService/UpsertRecordingRule", []string{"POST"}, auth.ScopeProfilesConfigWrite),
+	NewRoute("/settings.v1.RecordingRulesService/DeleteRecordingRule", []string{"POST"}, auth.ScopeProfilesConfigWrite),
+}
+
 var PyroscopeWriteRoutes = []Route{
 	NewRoute("/push.v1.PusherService/Push", []string{"POST"}, auth.ScopeProfilesWrite),
 	NewRoute("/pyroscope/ingest", []string{"POST"}, auth.ScopeProfilesWrite),

@@ -181,8 +181,12 @@ Usage of ./bin/db-auth-gateway:
     	Comma separated paths to files that contains runtime reloadable per-tenant overrides config.
   -overrides-reload-period duration
     	Duration to use as the reload period for the runtime reloadable per-tenant overrides. (default 15s)
+  -pyroscope.ad-hoc-profiles.endpoint string
+    	Pyroscope ad hoc profiles endpoint URL.
   -pyroscope.debug-info-upload.timeout duration
     	Timeout for Pyroscope debug info upload requests, set to <=0 to disable (default 2m0s)
+  -pyroscope.tenant-settings.endpoint string
+    	Pyroscope tenant settings and recording rules endpoint URL.
   -readiness.server.enabled
     	enable a separate dedicated readiness endpoint
   -readiness.server.port int

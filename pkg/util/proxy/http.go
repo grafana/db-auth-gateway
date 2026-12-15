@@ -149,7 +149,7 @@ func newHTTPProxy(name string, cfg Config, enableHTTP2 bool, logger log.Logger, 
 	}
 
 	// handle request mirroring
-	var roundTripper http.RoundTripper = otelhttp.NewTransport(transport, otelhttp.WithClientTrace(func(ctx context.Context) *httptrace.ClientTrace {
+	roundTripper := otelhttp.NewTransport(transport, otelhttp.WithClientTrace(func(ctx context.Context) *httptrace.ClientTrace {
 		return otelhttptrace.NewClientTrace(ctx, otelhttptrace.WithoutSubSpans())
 	}))
 	if len(cfg.MirrorTargets) > 0 {
