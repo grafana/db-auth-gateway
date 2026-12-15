@@ -12,7 +12,7 @@ GO_FLAGS     := -ldflags "-s -w \
 
 IMAGE_PREFIX          ?= grafana/db-auth-gateway
 # renovate: datasource=github-releases depName=golangci/golangci-lint
-GOLANGCI_LINT_VERSION ?= v2.15.0
+GOLANGCI_LINT_VERSION ?= v2.16.0
 
 DB_AUTH_GATEWAY_IMAGE ?= $(IMAGE_PREFIX):$(GIT_REVISION)
 # renovate: datasource=docker depName=grafana/loki
@@ -24,7 +24,7 @@ LOKI_IMAGE  ?= grafana/loki:3.7.10
 # release. The whole e2e suite runs against this image.
 MIMIR_IMAGE ?= grafana/mimir:r400-c18b9d72
 # renovate: datasource=docker depName=grafana/tempo
-TEMPO_IMAGE ?= grafana/tempo:3.1.1
+TEMPO_IMAGE ?= grafana/tempo:3.1.2
 
 .PHONY: all build test test-race test-e2e lint fmt check-fmt check mod-check tidy install-hooks docker-build clean help check-license reference-help check-reference-help
 
