@@ -323,6 +323,10 @@ func TestTimeoutMiddleware(t *testing.T) {
 			{auth.ScopeMetricsRead, read},
 			{auth.ScopeMetricsWrite, write},
 			{auth.ScopeMetricsExport, export},
+			{auth.ScopeProfilesAdHocRead, read},
+			{auth.ScopeProfilesAdHocWrite, write},
+			{auth.ScopeProfilesConfigRead, read},
+			{auth.ScopeProfilesConfigWrite, write},
 			{"", request},
 		}
 		for _, tt := range tests {
@@ -340,6 +344,8 @@ func TestTimeoutMiddleware(t *testing.T) {
 			auth.ScopeLogsRead, auth.ScopeLogsWrite, auth.ScopeLogsDelete,
 			auth.ScopeTracesRead, auth.ScopeTracesWrite,
 			auth.ScopeProfilesRead, auth.ScopeProfilesWrite,
+			auth.ScopeProfilesAdHocRead, auth.ScopeProfilesAdHocWrite,
+			auth.ScopeProfilesConfigRead, auth.ScopeProfilesConfigWrite,
 			auth.ScopeRulesRead, auth.ScopeRulesWrite,
 			auth.ScopeAlertsRead, auth.ScopeAlertsWrite,
 		}
