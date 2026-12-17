@@ -63,12 +63,20 @@ func TestLokiRoutes(t *testing.T) {
 		{"DELETE", "/loki/api/v1/rules/my-namespace", auth.ScopeRulesWrite, "ruler", true},
 		{"GET", "/loki/api/v1/rules/my-namespace/my-group", auth.ScopeRulesRead, "ruler", true},
 		{"DELETE", "/loki/api/v1/rules/my-namespace/my-group", auth.ScopeRulesWrite, "ruler", true},
+		{"GET", "/api/prom/rules", auth.ScopeRulesRead, "ruler", true},
+		{"GET", "/api/prom/rules/my-namespace", auth.ScopeRulesRead, "ruler", true},
+		{"POST", "/api/prom/rules/my-namespace", auth.ScopeRulesWrite, "ruler", true},
+		{"DELETE", "/api/prom/rules/my-namespace", auth.ScopeRulesWrite, "ruler", true},
+		{"GET", "/api/prom/rules/my-namespace/my-group", auth.ScopeRulesRead, "ruler", true},
+		{"DELETE", "/api/prom/rules/my-namespace/my-group", auth.ScopeRulesWrite, "ruler", true},
 		{"GET", "/prometheus/api/v1/rules", auth.ScopeRulesRead, "ruler", true},
 		{"GET", "/prometheus/api/v1/alerts", auth.ScopeRulesRead, "ruler", true},
 
 		// No match
 		{"GET", "/unknown/path", "", "", false},
 		{"GET", "/loki/api/v1/push", "", "", false},
+		{"POST", "/api/prom/rules", "", "", false},
+		{"POST", "/api/prom/rules/my-namespace/my-group", "", "", false},
 	}
 
 	for _, tt := range tests {
