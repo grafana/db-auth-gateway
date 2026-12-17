@@ -79,6 +79,11 @@ func TestBasicAuthProxy(t *testing.T) {
 		status                      int
 		tenant                      string
 	}{
+		{"UI requires credentials", "", "", "/", nil, 401, ""},
+		{"UI for reader", "reader", "secret", "/", nil, 204, ""},
+		{"UI denied to write-only user", "writer", "secret", "/", nil, 403, ""},
+		{"UI for multi-tenant user", "bob", "secret", "/", nil, 204, ""},
+		{"UI assets for reader", "reader", "secret", "/assets/app.js", nil, 204, ""},
 		{"admin UI denied to reader", "reader", "secret", "/admin", nil, 403, ""},
 		{"admin UI for operator", "operator", "secret", "/admin", []string{"spoofed"}, 204, ""},
 		{"admin grant cannot query tenant", "operator", "secret", read, []string{"team-a"}, 403, ""},
@@ -107,7 +112,7 @@ func TestBasicAuthProxy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			method := http.MethodPost
-			if tc.route == "/admin" {
+			if tc.route == "/" || tc.route == "/assets/app.js" || tc.route == "/admin" {
 				method = http.MethodGet
 			}
 			req := httptest.NewRequest(method, tc.route, nil)
@@ -124,6 +129,9 @@ func TestBasicAuthProxy(t *testing.T) {
 			require.Equal(t, tc.status, w.Code, w.Body.String())
 			if tc.status == 401 {
 				require.Contains(t, w.Header().Get("WWW-Authenticate"), "Basic ")
+			}
+			if tc.name == "missing selector despite one matching scope" {
+				require.Equal(t, "true", w.Header().Get("X-Pyroscope-Tenant-Required"))
 			}
 			if tc.status != 204 {
 				require.Empty(t, forwarded)

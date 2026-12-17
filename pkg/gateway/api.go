@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -685,11 +686,15 @@ func (a *API) HealthChecker() *healthcheck.Checker {
 
 // validScope returns true if the permission string is a known auth scope constant or empty (unauthenticated).
 func validScope(permission string) bool {
-	return permission == "" || auth.IsKnownScope(permission)
+	return permission == "" || permission == auth.ScopeBasicProfilesUI || auth.IsKnownScope(permission)
 }
 
 // registerRoutes registers the provided slice of routes with the specified router and handler.
 func (a *API) registerRoutes(r *mux.Router, routeHandler http.Handler, routes []router.Route) error {
+	return a.registerRoutesWithAuth(r, routeHandler, routes, true)
+}
+
+func (a *API) registerRoutesWithAuth(r *mux.Router, routeHandler http.Handler, routes []router.Route, authenticate bool) error {
 	for _, route := range routes {
 		if !validScope(route.Permission) {
 			return fmt.Errorf("unknown permission scope %q for route %s", route.Permission, route.Path)
@@ -737,8 +742,9 @@ func (a *API) registerRoutes(r *mux.Router, routeHandler http.Handler, routes []
 			h = a.sensitiveHeaderRemovalMiddleware.Wrap(h)
 		}
 
-		// Wrap the handler in the authentication middleware
-		h = a.authMiddleware(route.Permission, h)
+		if authenticate {
+			h = a.authMiddleware(route.Permission, h)
+		}
 
 		// Wrap the handler in the global request timeout middleware,
 		// unless it's a websocket route, since websocket sessions are supposed to live for a long time.
@@ -779,6 +785,11 @@ func (a *API) RegisterRoutes(r *mux.Router) error {
 		r.UseEncodedPath()
 	}
 
+	if a.cfg.Backend == Pyroscope {
+		if err := a.registerPyroscopeUI(r); err != nil {
+			return fmt.Errorf("unable to register Pyroscope UI routes: %w", err)
+		}
+	}
 	if err := a.registerPyroscopeAdminRoutes(r); err != nil {
 		return err
 	}
@@ -921,7 +932,7 @@ func (a *API) wrapHandlerWithWriteMiddleware(handler http.Handler) http.Handler 
 func (a *API) timeoutMiddleware(r router.Route) middleware.Interface {
 	switch r.Permission {
 	case auth.ScopeMetricsRead, auth.ScopeAlertsRead, auth.ScopeRulesRead,
-		auth.ScopeTracesRead, auth.ScopeLogsRead, auth.ScopeProfilesRead,
+		auth.ScopeTracesRead, auth.ScopeLogsRead, auth.ScopeProfilesRead, auth.ScopeBasicProfilesUI,
 		auth.ScopeProfilesAdHocRead, auth.ScopeProfilesConfigRead:
 		return a.readTimeoutMiddleware
 	case auth.ScopeMetricsWrite, auth.ScopeAlertsWrite, auth.ScopeRulesWrite,
@@ -939,7 +950,7 @@ func (a *API) timeoutMiddleware(r router.Route) middleware.Interface {
 // authMiddleware returns an http.Handler that authenticates the request, strips
 // incoming auth headers, and injects X-Scope-OrgID only for tenant routes.
 func (a *API) authMiddleware(permission string, next http.Handler) http.Handler {
-	tenantless := auth.IsTenantlessScope(permission)
+	tenantless := auth.IsTenantlessScope(permission) || (permission == auth.ScopeBasicProfilesUI && a.cfg.Auth.Type == AuthBasic && a.cfg.Backend == Pyroscope)
 	requiresTenant := permission != "" && !tenantless
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		isGRPC := strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc")
@@ -991,6 +1002,9 @@ func (a *API) writeAuthError(w http.ResponseWriter, err error) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="db-auth-gateway"`)
 		}
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	case errors.Is(err, auth.ErrBasicTenantRequired):
+		w.Header().Set("X-Pyroscope-Tenant-Required", "true")
+		http.Error(w, "tenant selection required", http.StatusForbidden)
 	case auth.IsForbidden(err):
 		http.Error(w, "forbidden", http.StatusForbidden)
 	default:

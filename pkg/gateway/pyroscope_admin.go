@@ -47,8 +47,13 @@ func (a *API) registerPyroscopeAdminRoutes(r *mux.Router) error {
 		router.NewRoute("/query-diagnostics/api/import", []string{http.MethodPost}, auth.ScopeProfilesAdmin),
 		router.NewRoute("/ops/object-store/tenants", []string{http.MethodGet}, auth.ScopeProfilesAdmin),
 		router.NewRoute("/ops/object-store/tenants/", []string{http.MethodGet}, auth.ScopeProfilesAdmin, router.PathPrefix()),
-		router.NewRoute("/static/", []string{http.MethodGet}, auth.ScopeProfilesAdmin, router.PathPrefix()),
-		router.NewRoute("/assets/", []string{http.MethodGet}, auth.ScopeProfilesAdmin, router.PathPrefix()),
 	}
-	return a.registerRoutes(r, proxy, routes)
+	if err := a.registerRoutes(r, proxy, routes); err != nil {
+		return err
+	}
+	prefixes := []string{"/static/"}
+	if a.cfg.QueryURL == "" {
+		prefixes = append(prefixes, "/assets/")
+	}
+	return a.registerPublicPyroscopeAssets(r, proxy, prefixes...)
 }

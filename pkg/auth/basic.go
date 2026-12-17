@@ -22,6 +22,12 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// ScopeBasicProfilesUI is an internal route permission, not a configurable grant.
+// It allows loading the UI shell before selecting a tenant for API calls.
+const ScopeBasicProfilesUI = "internal:basic-profiles-ui"
+
+var ErrBasicTenantRequired = fmt.Errorf("tenant selection required: %w", ErrForbidden)
+
 var (
 	basicHashFormat = regexp.MustCompile(`^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$`)
 	bcryptEncoding  = base64.NewEncoding("./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789").WithPadding(base64.NoPadding).Strict()
@@ -205,7 +211,19 @@ func (a *BasicAuthenticator) Authenticate(_ context.Context, r *http.Request, sc
 		return AuthResult{}, ErrForbidden
 	}
 
+	if scope == ScopeBasicProfilesUI {
+		for _, grants := range account.tenants {
+			if grants[ScopeProfilesRead] {
+				return NewTenantlessResult(nil), nil
+			}
+		}
+		return AuthResult{}, ErrForbidden
+	}
+
 	selectors := r.Header.Values(user.OrgIDHeaderName)
+	if len(selectors) == 0 && len(account.tenants) > 1 {
+		return AuthResult{}, ErrBasicTenantRequired
+	}
 	var id string
 	switch {
 	case len(selectors) == 1 && validBasicTenant(selectors[0]):
