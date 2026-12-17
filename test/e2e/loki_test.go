@@ -11,8 +11,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +133,41 @@ func TestGateway_Loki_WriteAndQuery(t *testing.T) {
 			"prod": {"prod log entry 3", "prod log entry 4"},
 		}, entriesByEnv(result))
 	}, 20*time.Second, 250*time.Millisecond, "query should return both dev and prod streams written under the tenant")
+}
+
+func TestGateway_Loki_PromRulesCompatibility(t *testing.T) {
+	s, err := e2epkg.NewScenario(networkName)
+	require.NoError(t, err)
+	defer s.Close()
+
+	lokiTestConfig := strings.Replace(
+		lokiConfig,
+		"/tmp/loki/rules",
+		filepath.Join(e2epkg.ContainerSharedDir, "rules"),
+		1,
+	)
+	require.NoError(t, os.MkdirAll(filepath.Join(s.SharedDir(), "rules", "rules-tenant"), os.ModePerm))
+	require.NoError(t, writeFileToSharedDir(s, "loki.yaml", []byte(lokiTestConfig)))
+
+	loki := services.NewLoki("loki", map[string]string{
+		"-config.file": filepath.Join(e2epkg.ContainerSharedDir, "loki.yaml"),
+	})
+	require.NoError(t, s.StartAndWaitReady(loki))
+
+	proxy := services.NewDBAuthGateway("proxy", map[string]string{
+		"-backend":                      "loki",
+		"-gateway.ruler.endpoint":       "http://" + loki.NetworkHTTPEndpoint(),
+		"-gateway.distributor.endpoint": "http://" + loki.NetworkHTTPEndpoint(),
+		"-gateway.query.endpoint":       "http://" + loki.NetworkHTTPEndpoint(),
+	})
+	require.NoError(t, s.StartAndWaitReady(proxy))
+
+	proxyBase := "http://" + proxy.HTTPEndpoint()
+
+	res, body, err := lokiRulesGet(proxyBase+"/api/prom/rules?labels=team%3Ademo", "rules-tenant")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNotFound, res.StatusCode)
+	require.Contains(t, string(body), "no rule groups found")
 }
 
 // TestGateway_Loki_LBAC exercises the forward_auth path against Loki: the gateway injects
@@ -350,4 +387,23 @@ func lokiQuery(rawURL, orgID, query string, start, end time.Time) (*http.Respons
 	}
 	return resp, body, nil
 
+}
+
+func lokiRulesGet(rawURL, orgID string) (*http.Response, []byte, error) {
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("X-Scope-OrgID", orgID)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return resp, nil, err
+	}
+	return resp, body, nil
 }

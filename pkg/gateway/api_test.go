@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -40,6 +41,17 @@ func (m *mockAuthenticator) Authenticate(_ context.Context, _ *http.Request, _ s
 	return m.result, m.err
 }
 
+type recordingAuthenticator struct {
+	result        auth.AuthResult
+	err           error
+	requiredScope string
+}
+
+func (a *recordingAuthenticator) Authenticate(_ context.Context, _ *http.Request, requiredScope string) (auth.AuthResult, error) {
+	a.requiredScope = requiredScope
+	return a.result, a.err
+}
+
 // newTestAPI creates a mux with the given routes registered against backendHandler,
 // using a as the authenticator. Mirrors the internal wiring of API.registerRoutes.
 func newTestAPI(a auth.Authenticator, backendHandler http.Handler, routes []router.Route) http.Handler {
@@ -54,6 +66,115 @@ func newTestAPI(a auth.Authenticator, backendHandler http.Handler, routes []rout
 		panic(err)
 	}
 	return r
+}
+
+func newTestRulerAPI(t *testing.T, backend Backend, authenticator auth.Authenticator, backendHandler http.Handler) http.Handler {
+	t.Helper()
+
+	r := mux.NewRouter()
+	api := &API{
+		cfg:    Config{Backend: backend},
+		auth:   authenticator,
+		logger: gokitlog.NewNopLogger(),
+	}
+	require.NoError(t, api.registerRulerRoutes(r, backendHandler))
+	return r
+}
+
+func TestAPI_LokiPromRulesRoutesForwardRequests(t *testing.T) {
+	tests := []struct {
+		method        string
+		path          string
+		query         string
+		body          string
+		expectedScope string
+		expectedCode  int
+	}{
+		{http.MethodGet, "/api/prom/rules", "type=alert&rule_group=sample", "", auth.ScopeRulesRead, http.StatusOK},
+		{http.MethodGet, "/api/prom/rules/demo-namespace", "labels=team%3Ademo", "", auth.ScopeRulesRead, http.StatusOK},
+		{http.MethodGet, "/api/prom/rules/demo-namespace/demo-group", "labels=team%3Ademo", "", auth.ScopeRulesRead, http.StatusOK},
+		{http.MethodPost, "/api/prom/rules/demo-namespace", "", "name: demo-group\nrules: []\n", auth.ScopeRulesWrite, http.StatusAccepted},
+		{http.MethodDelete, "/api/prom/rules/demo-namespace", "", "", auth.ScopeRulesWrite, http.StatusAccepted},
+		{http.MethodDelete, "/api/prom/rules/demo-namespace/demo-group", "", "", auth.ScopeRulesWrite, http.StatusAccepted},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			authenticator := &recordingAuthenticator{result: mustAuthResult(t, "rules-tenant")}
+			var capturedMethod, capturedPath, capturedQuery, capturedTenant, capturedBody string
+			backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				capturedMethod = r.Method
+				capturedPath = r.URL.Path
+				capturedQuery = r.URL.RawQuery
+				capturedTenant = r.Header.Get("X-Scope-OrgID")
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				capturedBody = string(body)
+				w.WriteHeader(tt.expectedCode)
+			})
+			h := newTestRulerAPI(t, Loki, authenticator, backend)
+
+			req := httptest.NewRequest(tt.method, tt.path+"?"+tt.query, strings.NewReader(tt.body))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			require.Equal(t, tt.expectedCode, rec.Code)
+			require.Equal(t, tt.method, capturedMethod)
+			require.Equal(t, tt.path, capturedPath)
+			require.Equal(t, tt.query, capturedQuery)
+			require.Equal(t, tt.body, capturedBody)
+			require.Equal(t, "rules-tenant", capturedTenant)
+			require.Equal(t, tt.expectedScope, authenticator.requiredScope)
+		})
+	}
+}
+
+func TestAPI_LokiPromRulesRoutesRejectUnauthorizedRequests(t *testing.T) {
+	tests := []struct {
+		name           string
+		authError      error
+		expectedStatus int
+	}{
+		{"unauthorized", auth.ErrUnauthorized, http.StatusUnauthorized},
+		{"forbidden", auth.ErrForbidden, http.StatusForbidden},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backendCalled := false
+			backend := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				backendCalled = true
+			})
+			authenticator := &recordingAuthenticator{err: tt.authError}
+			h := newTestRulerAPI(t, Loki, authenticator, backend)
+
+			req := httptest.NewRequest(http.MethodGet, "/api/prom/rules", nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			require.Equal(t, tt.expectedStatus, rec.Code)
+			require.False(t, backendCalled)
+			require.Equal(t, auth.ScopeRulesRead, authenticator.requiredScope)
+		})
+	}
+}
+
+func TestAPI_MimirPromRulesRewriteIsUnchanged(t *testing.T) {
+	authenticator := &recordingAuthenticator{result: mustAuthResult(t, "metrics-tenant")}
+	var capturedPath string
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	})
+	h := newTestRulerAPI(t, Mimir, authenticator, backend)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/prom/rules/demo-namespace", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "/prometheus/config/v1/rules/demo-namespace", capturedPath)
+	require.Equal(t, auth.ScopeRulesRead, authenticator.requiredScope)
 }
 
 func TestAPI_404OnUnmatchedRoute(t *testing.T) {
