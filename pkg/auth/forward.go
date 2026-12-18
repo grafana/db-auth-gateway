@@ -76,6 +76,7 @@ type authRequestBody struct {
 
 // Authenticate calls the external auth service and returns an AuthResult.
 func (a *ForwardAuthenticator) Authenticate(ctx context.Context, req *http.Request, requiredScope string) (AuthResult, error) {
+	tenantless := IsTenantlessScope(requiredScope)
 	cacheKey := req.Header.Get("Authorization") + "|" + requiredScope
 
 	if a.cache != nil {
@@ -143,13 +144,24 @@ func (a *ForwardAuthenticator) Authenticate(ctx context.Context, req *http.Reque
 	for _, k := range responseHeadersToStrip {
 		extra.Del(k)
 	}
-	result, err := NewAuthResult(
-		resp.Header.Values(user.OrgIDHeaderName),
-		resp.Header.Values(LabelPolicyHeader),
-		extra,
-	)
-	if err != nil {
-		return AuthResult{}, fmt.Errorf("forward auth: %w", err)
+
+	var result AuthResult
+	if tenantless {
+		orgIDs := resp.Header.Values(user.OrgIDHeaderName)
+		if len(orgIDs) != 1 || orgIDs[0] != "" || len(resp.Header.Values(LabelPolicyHeader)) != 0 {
+			return AuthResult{}, fmt.Errorf("forward auth: %s response requires exactly one empty X-Scope-OrgID and no label policy: %w", requiredScope, ErrInvalidTenant)
+		}
+		result = NewTenantlessResult(extra)
+	} else {
+		var err error
+		result, err = NewAuthResult(
+			resp.Header.Values(user.OrgIDHeaderName),
+			resp.Header.Values(LabelPolicyHeader),
+			extra,
+		)
+		if err != nil {
+			return AuthResult{}, fmt.Errorf("forward auth: %w", err)
+		}
 	}
 
 	if a.cache != nil {

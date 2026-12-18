@@ -20,7 +20,10 @@ func NewTrust() TrustAuthenticator {
 
 // Authenticate extracts the tenant ID from X-Scope-OrgID header.
 // Returns ErrUnauthorized if the header is missing.
-func (TrustAuthenticator) Authenticate(_ context.Context, req *http.Request, _ string) (AuthResult, error) {
+func (TrustAuthenticator) Authenticate(_ context.Context, req *http.Request, requiredScope string) (AuthResult, error) {
+	if IsTenantlessScope(requiredScope) {
+		return AuthResult{}, ErrForbidden
+	}
 	_, ctx, err := user.ExtractOrgIDFromHTTPRequest(req)
 	if err != nil {
 		return AuthResult{}, ErrUnauthorized

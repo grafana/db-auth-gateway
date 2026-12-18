@@ -21,33 +21,6 @@ var ErrForbidden = errors.New("forbidden")
 var ErrInvalidPolicy = errors.New("invalid policy")
 var ErrInvalidTenant = errors.New("invalid tenant")
 
-const (
-	ScopeMetricsRead   = "metrics:read"
-	ScopeMetricsWrite  = "metrics:write"
-	ScopeMetricsExport = "metrics:export"
-
-	ScopeLogsRead   = "logs:read"
-	ScopeLogsWrite  = "logs:write"
-	ScopeLogsDelete = "logs:delete"
-
-	ScopeTracesRead  = "traces:read"
-	ScopeTracesWrite = "traces:write"
-
-	ScopeProfilesRead  = "profiles:read"
-	ScopeProfilesWrite = "profiles:write"
-
-	ScopeProfilesAdHocRead   = "profiles-ad-hoc:read"
-	ScopeProfilesAdHocWrite  = "profiles-ad-hoc:write"
-	ScopeProfilesConfigRead  = "profiles-config:read"
-	ScopeProfilesConfigWrite = "profiles-config:write"
-
-	ScopeRulesRead  = "rules:read"
-	ScopeRulesWrite = "rules:write"
-
-	ScopeAlertsRead  = "alerts:read"
-	ScopeAlertsWrite = "alerts:write"
-)
-
 const LabelPolicyHeader = "X-Prom-Label-Policy"
 
 type LabelPolicy struct {
@@ -56,14 +29,42 @@ type LabelPolicy struct {
 }
 
 // AuthResult is the validated outcome of an authentication. Outside this
-// package the only way to obtain a populated AuthResult is via NewAuthResult,
-// which enforces the cross-tenant invariant: every LabelPolicies entry must
-// reference a tenant that appears in TenantIDs.
+// package a tenant-scoped result must be constructed via NewAuthResult,
+// which requires at least one tenant and validates label policies against it.
+// A tenantless result must be constructed explicitly.
 type AuthResult struct {
+	tenantless    bool
 	tenantIDs     []string
 	labelPolicies []LabelPolicy
 	extraHeaders  http.Header
 }
+
+func isTenantlessResultHeaderExcluded(name string) bool {
+	return name == http.CanonicalHeaderKey(user.OrgIDHeaderName) || name == http.CanonicalHeaderKey(LabelPolicyHeader)
+}
+
+// NewTenantlessResult represents successful authorization for a tenantless scope.
+// extra is copied into the result and emitted by AuthResultHeaders, except any
+// tenant and label-policy headers are stripped.
+func NewTenantlessResult(extra http.Header) AuthResult {
+	var cleaned http.Header
+	if len(extra) > 0 {
+		cleaned = http.Header{}
+		for k, vs := range extra {
+			ck := http.CanonicalHeaderKey(k)
+			if isTenantlessResultHeaderExcluded(ck) {
+				continue
+			}
+			cleaned[ck] = slices.Clone(vs)
+		}
+	}
+	return AuthResult{
+		tenantless:   true,
+		extraHeaders: cleaned,
+	}
+}
+
+func (r AuthResult) IsTenantless() bool { return r.tenantless }
 
 func (r AuthResult) TenantIDs() []string          { return r.tenantIDs }
 func (r AuthResult) LabelPolicies() []LabelPolicy { return r.labelPolicies }
@@ -139,7 +140,14 @@ func NewAuthResult(
 func AuthResultHeaders(r AuthResult) http.Header {
 	out := http.Header{}
 	for k, vs := range r.extraHeaders {
-		out[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
+		ck := http.CanonicalHeaderKey(k)
+		if r.IsTenantless() && isTenantlessResultHeaderExcluded(ck) {
+			continue
+		}
+		out[ck] = slices.Clone(vs)
+	}
+	if r.IsTenantless() {
+		return out
 	}
 	out.Set(user.OrgIDHeaderName, tenant.JoinTenantIDs(r.tenantIDs))
 	out.Del(LabelPolicyHeader)

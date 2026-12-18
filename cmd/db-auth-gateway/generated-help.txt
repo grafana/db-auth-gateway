@@ -79,6 +79,8 @@ Usage of ./bin/db-auth-gateway:
     	maximum number of bytes that the incoming write request can have in the request body
   -gateway.metrics-namespace string
     	Metrics namespace prefix. Defaults to the backend name if empty.
+  -gateway.pyroscope.admin-url string
+    	Dedicated Pyroscope admin HTTP listener URL (Pyroscope only; not supported in trust mode; empty disables admin routes)
   -gateway.query.endpoint string
     	Query frontend endpoint URL.
   -gateway.query.healthcheck.enabled
