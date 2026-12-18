@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-kit/log"
@@ -68,9 +69,10 @@ func TestPyroscopeAdminRoutes(t *testing.T) {
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			a := &API{
-				cfg:    Config{Backend: Pyroscope, Auth: AuthConfig{Type: AuthForward}, PyroscopeAdminURL: mode.url},
-				auth:   &mockAuthenticator{result: auth.NewTenantlessResult(http.Header{"X-Custom-Admin": {"audit-ok"}})},
-				logger: log.NewNopLogger(),
+				cfg:        Config{Backend: Pyroscope, Auth: AuthConfig{Type: AuthForward}, PyroscopeAdminURL: mode.url},
+				auth:       &mockAuthenticator{result: auth.NewTenantlessResult(http.Header{"X-Custom-Admin": {"audit-ok"}})},
+				logger:     log.NewNopLogger(),
+				queryProxy: http.NotFoundHandler(),
 			}
 			r := mux.NewRouter()
 			require.NoError(t, a.RegisterRoutes(r))
@@ -90,7 +92,11 @@ func TestPyroscopeAdminRoutes(t *testing.T) {
 					if want == http.StatusOK {
 						assert.Equal(t, route.method, w.Header().Get("X-Upstream-Method"))
 						assert.Equal(t, route.path, w.Header().Get("X-Upstream-Path"))
-						assert.Equal(t, "audit-ok", w.Header().Get("X-Upstream-Custom"))
+						if strings.HasPrefix(route.path, "/static/") || strings.HasPrefix(route.path, "/assets/") {
+							assert.Empty(t, w.Header().Get("X-Upstream-Custom"))
+						} else {
+							assert.Equal(t, "audit-ok", w.Header().Get("X-Upstream-Custom"))
+						}
 					} else {
 						assert.Empty(t, w.Header().Get("X-Upstream-Path"))
 					}

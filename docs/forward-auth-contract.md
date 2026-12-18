@@ -113,7 +113,7 @@ supported in trust mode. Leave the URL unset to disable them.
 | Methods | Match | Paths |
 |---|---|---|
 | GET | Exact | `/admin`, `/api/v1/status/buildinfo`, `/api/swagger.json`, `/api/v1/status/config`, `/query-diagnostics`, `/ops/object-store/tenants` |
-| GET | Prefix | `/admin/`, `/static/`, `/assets/`, `/api/v1/status/config/`, `/query-diagnostics/`, `/ops/object-store/tenants/` |
+| GET | Prefix | `/admin/`, `/api/v1/status/config/`, `/query-diagnostics/`, `/ops/object-store/tenants/` |
 | GET, POST | Exact | `/metastore-nodes`, `/metastore-client-test` |
 | POST | Exact | `/query-diagnostics/api/import` |
 
@@ -180,7 +180,7 @@ following values:
 
 | Scope | Typical endpoints |
 |---|---|
-| `profiles:read` | Pyroscope query |
+| `profiles:read` | Pyroscope query and UI |
 | `profiles:write` | Pyroscope push |
 | `profiles:admin` | Tenantless Pyroscope administration. Grant only to trusted operators. |
 | `profiles-ad-hoc:read` | Pyroscope ad hoc profile reads |
@@ -208,6 +208,12 @@ Authorize against the exact scope: read does not grant write, write does not
 grant read, and neither `profiles:read` nor `profiles:write` grants any of these
 scopes. The configured `--pyroscope.tenant-settings.endpoint` upstream must have
 recording rules enabled if `RecordingRulesService` RPCs are used.
+
+### Pyroscope query UI and static assets
+
+The query UI is enabled automatically for `--backend=pyroscope`. With forward auth, UI pages (`GET` and `HEAD` on `/`, `/explore`, `/comparison`, and `/comparison-diff`) use `profiles:read` and the authorizer must return a tenant. Readiness is at `/ready`, not `/`, on the main Pyroscope port. The optional dedicated readiness port also accepts `/`.
+
+Static assets are public on `GET` and `HEAD`. The query frontend serves `/assets/`, `/icons/`, and `/public/build/`. When configured, the admin listener serves `/static/` and also serves `/assets/` if no query frontend is configured. Use the same Pyroscope build on both upstreams so entry points and shared chunks match. Public asset requests bypass forward auth and do not forward credentials or tenant headers.
 
 ### Rules and Alerts
 

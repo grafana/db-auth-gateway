@@ -52,7 +52,8 @@ func NewReadinessServer(cfg ReadinessServerConfig, handler http.Handler, logger 
 	}
 
 	router := mux.NewRouter()
-	router.Path("/").Methods("GET").Handler(handler)
+	router.Path("/ready").Methods(http.MethodGet).Handler(handler)
+	router.Path("/").Methods(http.MethodGet).Handler(handler)
 
 	srv := &http.Server{
 		Handler:     router,

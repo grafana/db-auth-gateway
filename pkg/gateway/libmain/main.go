@@ -195,8 +195,12 @@ func Main() {
 
 	readinessHandler := util.NewReadinessHandler(signalHandler, mainLogger)
 
-	// Set up the readiness handler to pass loadbalancer health checks
-	server.HTTP.Path("/").Methods("GET").HandlerFunc(readinessHandler)
+	// All backends expose readiness at /ready. Only non-Pyroscope backends
+	// keep the legacy root probe.
+	server.HTTP.Path("/ready").Methods(http.MethodGet).HandlerFunc(readinessHandler)
+	if gatewayConfig.Backend != gateway.Pyroscope {
+		server.HTTP.Path("/").Methods(http.MethodGet).HandlerFunc(readinessHandler)
+	}
 
 	authenticator, err := gateway.NewAuthenticator(gatewayConfig.Auth)
 	exitOnError(err, "invalid auth configuration")
