@@ -47,6 +47,8 @@ const (
 	// AuthForward delegates authentication to an external HTTP service via the
 	// ForwardAuthenticator.
 	AuthForward = "forward_auth"
+	// AuthBasic checks HTTP Basic credentials and tenant grants in process.
+	AuthBasic = "basic"
 )
 
 type HTTPLoadBalancing struct {
@@ -76,12 +78,14 @@ func (h *HTTPLoadBalancing) RegisterFlagsWithPrefixAndComponent(prefix string, c
 type AuthConfig struct {
 	Type    string
 	Forward auth.ForwardConfig
+	Basic   auth.BasicConfig
 }
 
 // RegisterFlags registers auth flags.
 func (c *AuthConfig) RegisterFlags(f *flag.FlagSet) {
-	f.StringVar(&c.Type, "auth.type", AuthTrust, "Authentication type. Supported values: trust, forward_auth. When set to forward_auth, forward-auth.url is required")
+	f.StringVar(&c.Type, "auth.type", AuthTrust, "Authentication type. Supported values: trust, forward_auth, basic. When set to forward_auth, forward-auth.url is required; when set to basic, basic-auth.config-file is required")
 	c.Forward.RegisterFlags(f)
+	c.Basic.RegisterFlags(f)
 }
 
 // NewAuthenticator builds the auth.Authenticator selected by cfg.Type.
@@ -94,6 +98,12 @@ func NewAuthenticator(cfg AuthConfig) (auth.Authenticator, error) {
 			return nil, fmt.Errorf("invalid forward-auth.url %q: %w", cfg.Forward.URL, err)
 		}
 		return auth.NewForwardAuthenticator(cfg.Forward), nil
+	case AuthBasic:
+		a, err := auth.NewBasicAuthenticator(cfg.Basic)
+		if err != nil {
+			return nil, err
+		}
+		return a, nil
 	default:
 		return nil, fmt.Errorf("invalid auth.type %q", cfg.Type)
 	}
@@ -944,6 +954,14 @@ func (a *API) authMiddleware(permission string, next http.Handler) http.Handler 
 		}
 
 		r = r.Clone(r.Context())
+		if a.cfg.Auth.Type == AuthBasic {
+			r.Header.Del("Proxy-Authorization")
+			r.Header.Del("X-Authorized-Scope")
+			// Auth headers in request trailers must not reach the backend either.
+			for _, name := range []string{"Authorization", "Proxy-Authorization", user.OrgIDHeaderName, auth.LabelPolicyHeader, "X-Authorized-Scope"} {
+				r.Trailer.Del(name)
+			}
+		}
 		applyAuthHeaders(r.Header, result)
 		if tenantless {
 			next.ServeHTTP(w, r)
@@ -969,6 +987,9 @@ func (a *API) authMiddleware(permission string, next http.Handler) http.Handler 
 func (a *API) writeAuthError(w http.ResponseWriter, err error) {
 	switch {
 	case auth.IsUnauthorized(err):
+		if a.cfg.Auth.Type == AuthBasic {
+			w.Header().Set("WWW-Authenticate", `Basic realm="db-auth-gateway"`)
+		}
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	case auth.IsForbidden(err):
 		http.Error(w, "forbidden", http.StatusForbidden)

@@ -30,7 +30,7 @@ flowchart TD
     style FA stroke-dasharray: 5 5
 ```
 
-The proxy enforces auth at the edge; the backends run with `auth.type: trust` and accept `X-Scope-OrgID` as-is. In `forward_auth` mode the gateway delegates credential validation to an optional, user-provided service that returns the tenant IDs and label policies (see [Forward Auth contract](#forward-auth-contract)); in `trust` mode that service is omitted.
+The proxy enforces auth at the edge; the backends run with `auth.type: trust` and accept `X-Scope-OrgID` as-is. In `forward_auth` mode the gateway delegates credential validation to an optional, user-provided service that returns the tenant IDs and label policies (see [Forward Auth contract](#forward-auth-contract)); in `trust` mode that service is omitted. For Pyroscope, [`basic` mode](docs/basic-auth.md) verifies bcrypt credentials and tenant grants in process.
 
 ## Auth modes
 
@@ -90,7 +90,7 @@ matches `--backend`. For the full flag list, run `db-auth-gateway -help` (also
 checked in at [`cmd/db-auth-gateway/generated-help.txt`](cmd/db-auth-gateway/generated-help.txt)).
 
 ```
---auth.type=forward_auth          # trust | forward_auth
+--auth.type=forward_auth          # trust | forward_auth | basic
 --forward-auth.url=http://my-auth-service.svc:8080/auth   # required for forward_auth
 
 --backend=mimir                   # mimir | loki | pyroscope | tempo
