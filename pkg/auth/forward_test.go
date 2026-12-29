@@ -560,6 +560,8 @@ func TestForwardAuthenticator_CacheLifetime_ShouldDecideWhetherAndHowLongToCache
 		"signed max-age is not cached":                  {ttl: time.Minute, cacheControl: []string{"max-age=+5"}},
 		"fractional max-age is not cached":              {ttl: time.Minute, cacheControl: []string{"max-age=1.5"}},
 		"max-age too large for an integer not cached":   {ttl: time.Minute, cacheControl: []string{"max-age=99999999999999999999"}},
+		"max-age one past 63 bits is not cached":        {ttl: time.Minute, cacheControl: []string{"max-age=9223372036854775808"}},
+		"largest 63-bit max-age cannot extend the TTL":  {ttl: time.Minute, cacheControl: []string{"max-age=9223372036854775807"}, wantCached: true, wantLifetime: time.Minute},
 		"overflowing max-age cannot extend the TTL":     {ttl: time.Minute, cacheControl: []string{"max-age=10000000000"}, wantCached: true, wantLifetime: time.Minute},
 		"quoted max-age is not cached":                  {ttl: time.Minute, cacheControl: []string{`max-age="10"`}},
 		"unbalanced quote in max-age is not cached":     {ttl: time.Minute, cacheControl: []string{`max-age="10`}},

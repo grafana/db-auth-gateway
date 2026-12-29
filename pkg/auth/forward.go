@@ -161,7 +161,7 @@ type authRequestBody struct {
 // cached and whether it may be cached at all. Caching is refused for the
 // Cache-Control directives no-store, no-cache and private, for any directive
 // other than max-age, for a max-age whose argument is not one or more digits
-// that fit an int64, and for any value containing a double quote. Empty list
+// that fit 63 bits, and for any value containing a double quote. Empty list
 // elements are ignored. A valid max-age shortens the lifetime below the
 // configured TTL but never extends it.
 func (a *ForwardAuthenticator) cacheLifetime(h http.Header) (time.Duration, bool) {
@@ -180,11 +180,11 @@ func (a *ForwardAuthenticator) cacheLifetime(h http.Header) (time.Duration, bool
 			case "no-store", "no-cache", "private":
 				return 0, false
 			case "max-age":
-				seconds, ok := parseDeltaSeconds(strings.TrimSpace(arg))
-				if !hasArg || !ok || seconds == 0 {
+				seconds, err := strconv.ParseUint(strings.TrimSpace(arg), 10, 63)
+				if !hasArg || err != nil || seconds == 0 {
 					return 0, false
 				}
-				if seconds <= int64(ttl/time.Second) {
+				if seconds <= uint64(ttl/time.Second) {
 					ttl = time.Duration(seconds) * time.Second
 				}
 			default:
@@ -193,22 +193,6 @@ func (a *ForwardAuthenticator) cacheLifetime(h http.Header) (time.Duration, bool
 		}
 	}
 	return ttl, true
-}
-
-// parseDeltaSeconds parses an RFC 9111 delta-seconds value: one or more ASCII
-// digits with no sign. It returns false if s is empty, has any other character
-// or does not fit an int64.
-func parseDeltaSeconds(s string) (int64, bool) {
-	if s == "" {
-		return 0, false
-	}
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return 0, false
-		}
-	}
-	seconds, err := strconv.ParseInt(s, 10, 64)
-	return seconds, err == nil
 }
 
 // resolveClientIP returns the client IP stored in ctx by the client IP

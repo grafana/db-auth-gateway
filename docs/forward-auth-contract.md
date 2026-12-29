@@ -275,7 +275,7 @@ request header that is not in that list, respond with `Cache-Control: no-store` 
 | _(absent)_ | Cached for `--forward-auth.cache-ttl` |
 | `no-store`, `no-cache`, `private` | Not cached |
 | `max-age=N` (`N` is one or more digits, `N > 0`) | Cached for `N` seconds, or the configured TTL if that is shorter |
-| `max-age=0`, or a `max-age` argument that is empty, signed, fractional, non-numeric or too large for a 64-bit integer | Not cached |
+| `max-age=0`, or a `max-age` argument that is empty, signed, fractional, non-numeric or too large for a signed 64-bit integer | Not cached |
 | Any other directive, or any value containing a double quote | Not cached |
 
 Directive names are case-insensitive. Only `max-age` is understood, so a
