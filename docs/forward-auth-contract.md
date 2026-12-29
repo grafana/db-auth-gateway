@@ -15,7 +15,7 @@ Relevant flags:
 |---|---|---|
 | `--forward-auth.url` | _(required)_ | URL the proxy POSTs to for every request |
 | `--forward-auth.timeout` | `5s` | Per-request timeout for calls to the auth service |
-| `--forward-auth.cache-ttl` | `0` (disabled) | How long to cache a successful auth result. Must be a whole number of seconds (for example `30s` or `5m`), matching the `delta-seconds` of `Cache-Control: max-age`; fractional values such as `1500ms` stop the proxy starting |
+| `--forward-auth.cache-ttl` | `0` (disabled) | How long to cache a successful auth result. Any duration must be a whole number of seconds, e.g. `5m`, `3s`, but not `1500ms`. |
 | `--forward-auth.cache-key-headers` | _(Grafana credential headers, see [Caching Behaviour](#caching-behaviour))_ | Comma-separated request headers that form the cache key. Replaces the built-in list |
 | `--forward-auth.cache-key-extra-headers` | _(none)_ | Comma-separated request headers added to the cache key, on top of the built-in or replaced list |
 
