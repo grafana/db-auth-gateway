@@ -415,6 +415,19 @@ paths:
         Called by db-auth-gateway for every inbound request.
         All original request headers (including Authorization) are forwarded.
         The X-Forwarded-For header is set to the client IP (port stripped).
+      parameters:
+        - name: X-Auth-Cache-Key-Headers
+          in: header
+          required: false
+          description: >
+            Comma-separated names of the request headers whose values form the
+            proxy's cache key. Sent only when result caching is enabled. A value
+            supplied by the original client is removed. If the decision depends
+            on a request header not listed here, respond with
+            Cache-Control: no-store.
+          schema:
+            type: string
+          example: Authorization,Cookie,X-Scope-Orgid
       requestBody:
         required: true
         content:
@@ -448,6 +461,17 @@ paths:
               schema:
                 type: string
               example: 'tenant-a:%7Benv%3D%22prod%22%7D,tenant-b:%7Benv%3D%22staging%22%7D'
+            Cache-Control:
+              required: false
+              description: >
+                Controls whether and for how long the proxy caches this result.
+                Only max-age=<seconds> is understood, and it can only shorten the
+                configured TTL. no-store, no-cache, private, any other directive,
+                a double quote or an invalid max-age means the result is not
+                cached. Not forwarded to the upstream.
+              schema:
+                type: string
+              example: max-age=30
         "401":
           description: Proxy returns 401 to the client.
         "403":
