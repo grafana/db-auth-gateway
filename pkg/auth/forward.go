@@ -131,6 +131,9 @@ func cacheKeyHeaderNames(cfg ForwardConfig) []string {
 	return out
 }
 
+// cacheKeyHeadersRequestHeader is the request header that tells the auth
+// service which request headers form the cache key. It holds a comma-separated
+// list of canonical header names and is sent only when caching is enabled.
 const cacheKeyHeadersRequestHeader = "X-Auth-Cache-Key-Headers"
 
 // responseHeadersToStrip lists headers added by Go's HTTP server stack,
