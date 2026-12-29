@@ -34,14 +34,15 @@ type ForwardConfig struct {
 	CacheKeyHeaders flagext.StringSliceCSV
 }
 
-// defaultCacheKeyHeaders lists the headers Grafana uses to carry credentials
-// or caller identity to a data source: Authorization (basic, API key, OAuth
-// pass-through or route token), X-DS-Authorization (rewritten to
-// Authorization by the data source proxy), X-Id-Token (OAuth ID token),
-// X-Grafana-Id (signed-in user ID token), X-Access-Token (exchanged access
-// token), Cookie (data sources with keepCookies), X-Grafana-User (login, when
-// send_user_header is on) and X-Grafana-Org-Id (organisation, set on alert
-// evaluations). X-Grafana-Request-Id and
+// defaultCacheKeyHeaders lists the headers Grafana uses to carry credentials,
+// caller identity or the requested tenant to a data source: Authorization
+// (basic, API key, OAuth pass-through or route token), X-DS-Authorization
+// (rewritten to Authorization by the data source proxy), X-Id-Token (OAuth ID
+// token), X-Grafana-Id (signed-in user ID token), X-Access-Token (exchanged
+// access token), Cookie (data sources with keepCookies), X-Grafana-User
+// (login, when send_user_header is on), X-Grafana-Org-Id (organisation, set on
+// alert evaluations) and X-Scope-OrgID (tenant a Loki or Mimir data source
+// asks for, which the auth service may check). X-Grafana-Request-Id and
 // X-Grafana-Signed-Request-Id are left out because Grafana generates a fresh
 // value for every request.
 var defaultCacheKeyHeaders = []string{
@@ -53,6 +54,7 @@ var defaultCacheKeyHeaders = []string{
 	"X-Grafana-Org-Id",
 	"X-Grafana-User",
 	"X-Id-Token",
+	"X-Scope-Orgid",
 }
 
 // RegisterFlags registers CLI flags for ForwardConfig.

@@ -419,6 +419,10 @@ func TestForwardAuthenticator_CacheKeyHeaders_ShouldControlWhichHeadersSplitTheC
 			firstHdr:  map[string][]string{"X-Grafana-Org-Id": {"1"}},
 			secondHdr: map[string][]string{"X-Grafana-Org-Id": {"2"}},
 		},
+		"default requested tenant header splits the cache": {
+			firstHdr:  map[string][]string{"Authorization": {"Bearer t"}, "X-Scope-Orgid": {"tenant-a"}},
+			secondHdr: map[string][]string{"Authorization": {"Bearer t"}, "X-Scope-Orgid": {"tenant-b"}},
+		},
 		"default credential header splits the cache": {
 			firstHdr:  map[string][]string{"X-Grafana-Id": {"a"}},
 			secondHdr: map[string][]string{"X-Grafana-Id": {"b"}},
@@ -637,7 +641,7 @@ func TestForwardAuthenticator_ShouldSendCacheKeyHeadersToAuthService(t *testing.
 	}{
 		"caching on sends the effective key headers": {
 			cfg:    ForwardConfig{CacheTTL: time.Minute, CacheKeyHeaders: []string{"x-api-key"}},
-			want:   "Authorization,Cookie,X-Access-Token,X-Api-Key,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token",
+			want:   "Authorization,Cookie,X-Access-Token,X-Api-Key,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token,X-Scope-Orgid",
 			wantIn: true,
 		},
 		"caching off sends nothing": {

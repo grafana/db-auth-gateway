@@ -239,8 +239,8 @@ successful (`200`) auth results.
 path, the resolved client IP (as sent in `X-Forwarded-For`) and the values of a
 fixed set of request headers.
 
-By default the headers are those Grafana uses to carry credentials or caller
-identity to a data source:
+By default the headers are those Grafana uses to carry credentials, caller
+identity or the requested tenant to a data source:
 
 | Header | Carries |
 |---|---|
@@ -252,6 +252,7 @@ identity to a data source:
 | `Cookie` | Session cookies, when the data source keeps cookies |
 | `X-Grafana-Org-Id` | Grafana organisation, sent on alert evaluations |
 | `X-Grafana-User` | Login of the signed-in user, when `send_user_header` is on |
+| `X-Scope-OrgID` | Tenant (or `a\|b` set of tenants) the client asks for. The proxy never trusts it, but the auth service may check it, so each requested tenant gets its own entry |
 
 Headers outside the set do not affect the key, so per-request headers such as
 `X-Request-ID`, `Traceparent`, `User-Agent` and Grafana's per-request

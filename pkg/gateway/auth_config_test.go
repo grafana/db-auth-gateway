@@ -121,14 +121,14 @@ func TestNewAuthenticator_ForwardShouldLogCacheSettings(t *testing.T) {
 		},
 		"enabled cache logs the duration and the default headers": {
 			forward:      auth.ForwardConfig{CacheTTL: 30 * time.Second},
-			wantContains: []string{"caching enabled", "cache_ttl=30s", "cache_key_headers=Authorization,Cookie,X-Access-Token,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token"},
+			wantContains: []string{"caching enabled", "cache_ttl=30s", "cache_key_headers=Authorization,Cookie,X-Access-Token,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token,X-Scope-Orgid"},
 		},
 		"enabled cache logs the configured headers beside the defaults": {
 			forward: auth.ForwardConfig{
 				CacheTTL:        time.Minute,
 				CacheKeyHeaders: []string{"x-api-key", "X-Jwt-Assertion"},
 			},
-			wantContains: []string{"cache_ttl=1m0s", "cache_key_headers=Authorization,Cookie,X-Access-Token,X-Api-Key,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token,X-Jwt-Assertion"},
+			wantContains: []string{"cache_ttl=1m0s", "cache_key_headers=Authorization,Cookie,X-Access-Token,X-Api-Key,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token,X-Jwt-Assertion,X-Scope-Orgid"},
 		},
 	}
 
