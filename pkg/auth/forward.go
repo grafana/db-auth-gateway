@@ -22,6 +22,7 @@ import (
 	"github.com/grafana/dskit/flagext"
 	"github.com/grafana/dskit/user"
 	gocache "github.com/patrickmn/go-cache"
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/grafana/db-auth-gateway/pkg/middleware/clientip"
 )
@@ -82,27 +83,11 @@ func (c ForwardConfig) Validate() error {
 		return fmt.Errorf("invalid forward-auth.cache-ttl %s: must be a whole number of seconds, zero or more", c.CacheTTL)
 	}
 	for _, name := range c.CacheKeyHeaders {
-		if !isValidHeaderName(strings.TrimSpace(name)) {
+		if !httpguts.ValidHeaderFieldName(strings.TrimSpace(name)) {
 			return fmt.Errorf("invalid forward-auth.cache-key-headers entry %q: must be a valid HTTP header name", name)
 		}
 	}
 	return nil
-}
-
-// isValidHeaderName reports whether name is a non-empty RFC 9110 token.
-func isValidHeaderName(name string) bool {
-	if name == "" {
-		return false
-	}
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case strings.ContainsRune("!#$%&'*+-.^_`|~", r):
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // NewForwardAuthenticator creates a new ForwardAuthenticator.
