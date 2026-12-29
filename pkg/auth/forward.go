@@ -28,11 +28,10 @@ import (
 
 // ForwardConfig holds configuration for the ForwardAuthenticator.
 type ForwardConfig struct {
-	URL                  string
-	Timeout              time.Duration
-	CacheTTL             time.Duration
-	CacheKeyHeaders      flagext.StringSliceCSV
-	CacheKeyExtraHeaders flagext.StringSliceCSV
+	URL             string
+	Timeout         time.Duration
+	CacheTTL        time.Duration
+	CacheKeyHeaders flagext.StringSliceCSV
 }
 
 // defaultCacheKeyHeaders lists the headers Grafana uses to carry credentials
@@ -61,8 +60,7 @@ func (c *ForwardConfig) RegisterFlags(f *flag.FlagSet) {
 	f.StringVar(&c.URL, "forward-auth.url", "", "URL of the external auth service (required when auth.type=forward_auth)")
 	f.DurationVar(&c.Timeout, "forward-auth.timeout", 5*time.Second, "Timeout for requests to the external auth service")
 	f.DurationVar(&c.CacheTTL, "forward-auth.cache-ttl", 0, "TTL for caching auth results, in whole seconds (0 disables caching)")
-	f.Var(&c.CacheKeyHeaders, "forward-auth.cache-key-headers", "Comma-separated request headers whose values form the auth cache key, replacing the built-in Grafana credential headers. Every header the auth service reads must be listed")
-	f.Var(&c.CacheKeyExtraHeaders, "forward-auth.cache-key-extra-headers", "Comma-separated request headers added to the auth cache key, on top of the built-in Grafana credential headers or forward-auth.cache-key-headers")
+	f.Var(&c.CacheKeyHeaders, "forward-auth.cache-key-headers", "Comma-separated request headers added to the auth cache key, on top of the built-in Grafana credential headers")
 }
 
 // ForwardAuthenticator calls an external HTTP service to authenticate requests.
@@ -81,14 +79,9 @@ func (c ForwardConfig) Validate() error {
 	if c.CacheTTL < 0 || c.CacheTTL%time.Second != 0 {
 		return fmt.Errorf("invalid forward-auth.cache-ttl %s: must be a whole number of seconds, zero or more", c.CacheTTL)
 	}
-	for flagName, names := range map[string][]string{
-		"forward-auth.cache-key-headers":       c.CacheKeyHeaders,
-		"forward-auth.cache-key-extra-headers": c.CacheKeyExtraHeaders,
-	} {
-		for _, name := range names {
-			if !isValidHeaderName(strings.TrimSpace(name)) {
-				return fmt.Errorf("invalid %s entry %q: must be a valid HTTP header name", flagName, name)
-			}
+	for _, name := range c.CacheKeyHeaders {
+		if !isValidHeaderName(strings.TrimSpace(name)) {
+			return fmt.Errorf("invalid forward-auth.cache-key-headers entry %q: must be a valid HTTP header name", name)
 		}
 	}
 	return nil
@@ -132,17 +125,12 @@ func (a *ForwardAuthenticator) CacheKeyHeaders() []string {
 }
 
 // cacheKeyHeaderNames returns the sorted, de-duplicated canonical names of the
-// headers that form the cache key: cfg.CacheKeyHeaders when set, otherwise
-// defaultCacheKeyHeaders, plus cfg.CacheKeyExtraHeaders.
+// headers that form the cache key: defaultCacheKeyHeaders plus
+// cfg.CacheKeyHeaders.
 func cacheKeyHeaderNames(cfg ForwardConfig) []string {
-	names := defaultCacheKeyHeaders
-	if len(cfg.CacheKeyHeaders) > 0 {
-		names = cfg.CacheKeyHeaders
-	}
-
-	seen := make(map[string]struct{}, len(names)+len(cfg.CacheKeyExtraHeaders))
-	out := make([]string, 0, len(names)+len(cfg.CacheKeyExtraHeaders))
-	for _, group := range [][]string{names, cfg.CacheKeyExtraHeaders} {
+	seen := make(map[string]struct{}, len(defaultCacheKeyHeaders)+len(cfg.CacheKeyHeaders))
+	out := make([]string, 0, len(defaultCacheKeyHeaders)+len(cfg.CacheKeyHeaders))
+	for _, group := range [][]string{defaultCacheKeyHeaders, cfg.CacheKeyHeaders} {
 		for _, name := range group {
 			name = http.CanonicalHeaderKey(strings.TrimSpace(name))
 			if _, ok := seen[name]; ok || name == "" {

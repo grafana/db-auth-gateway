@@ -42,24 +42,24 @@ func TestNewAuthenticator_ForwardShouldRejectInvalidCacheKeyHeaders(t *testing.T
 		forward     auth.ForwardConfig
 		wantInError string
 	}{
-		"replacement list of only commas": {
+		"list of only commas": {
 			forward:     auth.ForwardConfig{CacheKeyHeaders: []string{"", ""}},
 			wantInError: "forward-auth.cache-key-headers",
 		},
-		"replacement list of only whitespace": {
+		"list of only whitespace": {
 			forward:     auth.ForwardConfig{CacheKeyHeaders: []string{"  "}},
 			wantInError: "forward-auth.cache-key-headers",
 		},
-		"extra list with an empty entry": {
-			forward:     auth.ForwardConfig{CacheKeyExtraHeaders: []string{"X-Ok", ""}},
-			wantInError: "forward-auth.cache-key-extra-headers",
+		"list with an empty entry": {
+			forward:     auth.ForwardConfig{CacheKeyHeaders: []string{"X-Ok", ""}},
+			wantInError: "forward-auth.cache-key-headers",
 		},
 		"header name with a space": {
 			forward:     auth.ForwardConfig{CacheKeyHeaders: []string{"X Bad"}},
 			wantInError: `"X Bad"`,
 		},
 		"header name with a colon": {
-			forward:     auth.ForwardConfig{CacheKeyExtraHeaders: []string{"X-Bad:"}},
+			forward:     auth.ForwardConfig{CacheKeyHeaders: []string{"X-Bad:"}},
 			wantInError: `"X-Bad:"`,
 		},
 	}
@@ -123,13 +123,12 @@ func TestNewAuthenticator_ForwardShouldLogCacheSettings(t *testing.T) {
 			forward:      auth.ForwardConfig{CacheTTL: 30 * time.Second},
 			wantContains: []string{"caching enabled", "cache_ttl=30s", "cache_key_headers=Authorization,Cookie,X-Access-Token,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token"},
 		},
-		"enabled cache logs replaced and extra headers": {
+		"enabled cache logs the configured headers beside the defaults": {
 			forward: auth.ForwardConfig{
-				CacheTTL:             time.Minute,
-				CacheKeyHeaders:      []string{"x-api-key"},
-				CacheKeyExtraHeaders: []string{"X-Jwt-Assertion"},
+				CacheTTL:        time.Minute,
+				CacheKeyHeaders: []string{"x-api-key", "X-Jwt-Assertion"},
 			},
-			wantContains: []string{"cache_ttl=1m0s", "cache_key_headers=X-Api-Key,X-Jwt-Assertion"},
+			wantContains: []string{"cache_ttl=1m0s", "cache_key_headers=Authorization,Cookie,X-Access-Token,X-Api-Key,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token,X-Jwt-Assertion"},
 		},
 	}
 
@@ -163,7 +162,7 @@ func TestAuthConfig_RegisterFlags(t *testing.T) {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	cfg.RegisterFlags(fs)
 
-	for _, name := range []string{"auth.type", "forward-auth.url", "forward-auth.timeout", "forward-auth.cache-ttl", "forward-auth.cache-key-headers", "forward-auth.cache-key-extra-headers"} {
+	for _, name := range []string{"auth.type", "forward-auth.url", "forward-auth.timeout", "forward-auth.cache-ttl", "forward-auth.cache-key-headers"} {
 		assert.NotNil(t, fs.Lookup(name), "flag %q should be registered", name)
 	}
 
@@ -173,7 +172,6 @@ func TestAuthConfig_RegisterFlags(t *testing.T) {
 		"-forward-auth.timeout=2s",
 		"-forward-auth.cache-ttl=30s",
 		"-forward-auth.cache-key-headers=X-Api-Key,Cookie",
-		"-forward-auth.cache-key-extra-headers=X-Jwt-Assertion",
 	}))
 
 	assert.Equal(t, AuthForward, cfg.Type)
@@ -181,7 +179,6 @@ func TestAuthConfig_RegisterFlags(t *testing.T) {
 	assert.Equal(t, 2*time.Second, cfg.Forward.Timeout)
 	assert.Equal(t, 30*time.Second, cfg.Forward.CacheTTL)
 	assert.Equal(t, []string{"X-Api-Key", "Cookie"}, []string(cfg.Forward.CacheKeyHeaders))
-	assert.Equal(t, []string{"X-Jwt-Assertion"}, []string(cfg.Forward.CacheKeyExtraHeaders))
 }
 
 func TestAuthConfig_RegisterFlags_Defaults(t *testing.T) {

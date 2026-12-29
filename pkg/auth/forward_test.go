@@ -380,21 +380,17 @@ func TestCacheKeyHeaderNames_ShouldResolveEffectiveHeaders(t *testing.T) {
 			cfg:  ForwardConfig{},
 			want: defaultCacheKeyHeaders,
 		},
-		"extra headers are added to the defaults": {
-			cfg:  ForwardConfig{CacheKeyExtraHeaders: []string{"x-jwt-assertion"}},
+		"configured headers are added to the defaults": {
+			cfg:  ForwardConfig{CacheKeyHeaders: []string{"x-jwt-assertion"}},
 			want: append([]string{"X-Jwt-Assertion"}, defaultCacheKeyHeaders...),
 		},
-		"headers replace the defaults": {
-			cfg:  ForwardConfig{CacheKeyHeaders: []string{"X-Api-Key"}},
-			want: []string{"X-Api-Key"},
-		},
-		"extra headers are added to a replaced list": {
-			cfg:  ForwardConfig{CacheKeyHeaders: []string{"X-Api-Key"}, CacheKeyExtraHeaders: []string{"Cookie"}},
-			want: []string{"Cookie", "X-Api-Key"},
+		"a configured default is not repeated": {
+			cfg:  ForwardConfig{CacheKeyHeaders: []string{"cookie"}},
+			want: defaultCacheKeyHeaders,
 		},
 		"names are canonicalised, trimmed and de-duplicated": {
 			cfg:  ForwardConfig{CacheKeyHeaders: []string{" x-api-key", "X-API-KEY", ""}},
-			want: []string{"X-Api-Key"},
+			want: append([]string{"X-Api-Key"}, defaultCacheKeyHeaders...),
 		},
 	}
 
@@ -427,21 +423,20 @@ func TestForwardAuthenticator_CacheKeyHeaders_ShouldControlWhichHeadersSplitTheC
 			firstHdr:  map[string][]string{"X-Grafana-Id": {"a"}},
 			secondHdr: map[string][]string{"X-Grafana-Id": {"b"}},
 		},
-		"extra header splits the cache": {
-			cfg:       ForwardConfig{CacheKeyExtraHeaders: []string{"X-Jwt-Assertion"}},
+		"configured header splits the cache": {
+			cfg:       ForwardConfig{CacheKeyHeaders: []string{"X-Jwt-Assertion"}},
 			firstHdr:  map[string][]string{"Authorization": {"Bearer t"}, "X-Jwt-Assertion": {"a"}},
 			secondHdr: map[string][]string{"Authorization": {"Bearer t"}, "X-Jwt-Assertion": {"b"}},
 		},
-		"header outside a replaced list does not split the cache": {
-			cfg:        ForwardConfig{CacheKeyHeaders: []string{"X-Api-Key"}},
-			firstHdr:   map[string][]string{"Authorization": {"Bearer a"}, "X-Api-Key": {"k"}},
-			secondHdr:  map[string][]string{"Authorization": {"Bearer b"}, "X-Api-Key": {"k"}},
-			wantShared: true,
-		},
-		"header in a replaced list splits the cache": {
+		"default header still splits the cache when headers are configured": {
 			cfg:       ForwardConfig{CacheKeyHeaders: []string{"X-Api-Key"}},
-			firstHdr:  map[string][]string{"X-Api-Key": {"k1"}},
-			secondHdr: map[string][]string{"X-Api-Key": {"k2"}},
+			firstHdr:  map[string][]string{"Authorization": {"Bearer a"}, "X-Api-Key": {"k"}},
+			secondHdr: map[string][]string{"Authorization": {"Bearer b"}, "X-Api-Key": {"k"}},
+		},
+		"configured header splits the cache beside the defaults": {
+			cfg:       ForwardConfig{CacheKeyHeaders: []string{"X-Api-Key"}},
+			firstHdr:  map[string][]string{"Authorization": {"Bearer t"}, "X-Api-Key": {"k1"}},
+			secondHdr: map[string][]string{"Authorization": {"Bearer t"}, "X-Api-Key": {"k2"}},
 		},
 		"value order splits the cache": {
 			firstHdr:  map[string][]string{"Cookie": {"a", "b"}},
@@ -641,8 +636,8 @@ func TestForwardAuthenticator_ShouldSendCacheKeyHeadersToAuthService(t *testing.
 		wantIn bool
 	}{
 		"caching on sends the effective key headers": {
-			cfg:    ForwardConfig{CacheTTL: time.Minute, CacheKeyHeaders: []string{"x-api-key"}, CacheKeyExtraHeaders: []string{"Cookie"}},
-			want:   "Cookie,X-Api-Key",
+			cfg:    ForwardConfig{CacheTTL: time.Minute, CacheKeyHeaders: []string{"x-api-key"}},
+			want:   "Authorization,Cookie,X-Access-Token,X-Api-Key,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token",
 			wantIn: true,
 		},
 		"caching off sends nothing": {

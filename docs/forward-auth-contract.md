@@ -16,8 +16,7 @@ Relevant flags:
 | `--forward-auth.url` | _(required)_ | URL the proxy POSTs to for every request |
 | `--forward-auth.timeout` | `5s` | Per-request timeout for calls to the auth service |
 | `--forward-auth.cache-ttl` | `0` (disabled) | How long to cache a successful auth result. Any duration must be a whole number of seconds, e.g. `5m`, `3s`, but not `1500ms`. |
-| `--forward-auth.cache-key-headers` | _(Grafana credential headers, see [Caching Behaviour](#caching-behaviour))_ | Comma-separated request headers that form the cache key. Replaces the built-in list |
-| `--forward-auth.cache-key-extra-headers` | _(none)_ | Comma-separated request headers added to the cache key, on top of the built-in or replaced list |
+| `--forward-auth.cache-key-headers` | _(none)_ | Comma-separated request headers added to the cache key, on top of the built-in Grafana credential headers (see [Caching Behaviour](#caching-behaviour)) |
 
 ---
 
@@ -258,17 +257,17 @@ Headers outside the set do not affect the key, so per-request headers such as
 `X-Request-ID`, `Traceparent`, `User-Agent` and Grafana's per-request
 `X-Grafana-Request-Id` / `X-Grafana-Signed-Request-Id` do not defeat the cache.
 
-Use `--forward-auth.cache-key-extra-headers` to add headers (for example a JWT or
-auth-proxy header configured in Grafana, or a data source custom header), or
-`--forward-auth.cache-key-headers` to replace the built-in set. Entries must be
-valid HTTP header names. An empty entry (for example a stray comma) stops the proxy
+Use `--forward-auth.cache-key-headers` to add headers to the built-in set (for
+example a JWT or auth-proxy header configured in Grafana, or a data source custom
+header). The built-in headers cannot be removed. Entries must be valid HTTP header
+names. An empty entry (for example a stray comma) stops the proxy
 starting. When caching is on, the proxy logs the TTL and the effective header list at
 startup.
 
 **Telling the proxy what to cache.** When caching is on, the proxy sends the names
 of the keyed headers in `X-Auth-Cache-Key-Headers`. If your decision depends on a
 request header that is not in that list, respond with `Cache-Control: no-store` (or
-`private`) and the proxy will not cache that result. You can add more headers as required via `--forward-auth.cache-key-extra-headers`
+`private`) and the proxy will not cache that result. You can add more headers as required via `--forward-auth.cache-key-headers`.
 
 | `Cache-Control` on a `200` | Effect |
 |---|---|
