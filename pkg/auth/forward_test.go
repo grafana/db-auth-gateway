@@ -4,9 +4,14 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sort"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -398,11 +403,9 @@ func TestForwardAuthenticator_CacheShouldNotRetainRawCredential(t *testing.T) {
 	_, err := a.Authenticate(context.Background(), req, ScopeMetricsRead)
 	require.NoError(t, err)
 
-	items := a.cache.Items()
-	require.Len(t, items, 1)
-	for key := range items {
-		require.NotContains(t, key, "super-secret-token")
-	}
+	keys := a.cache.Keys()
+	require.Len(t, keys, 1)
+	require.NotContains(t, keys[0], "super-secret-token")
 }
 
 func TestCacheKeyHeaderNames_ShouldResolveEffectiveHeaders(t *testing.T) {
@@ -665,12 +668,257 @@ func TestForwardAuthenticator_CacheControl_ShouldControlStoredEntry(t *testing.T
 			}
 			require.Len(t, items, 1)
 			for _, item := range items {
-				expiry := time.Unix(0, item.Expiration)
-				require.False(t, expiry.Before(before.Add(tc.wantMaxLife)), "entry expires too early")
-				require.False(t, expiry.After(after.Add(tc.wantMaxLife)), "entry outlives the allowed lifetime")
+				require.False(t, item.ExpiresAt().Before(before.Add(tc.wantMaxLife)), "entry expires too early")
+				require.False(t, item.ExpiresAt().After(after.Add(tc.wantMaxLife)), "entry outlives the allowed lifetime")
 			}
 		})
 	}
+}
+
+func newCacheTestAuthenticator(t *testing.T, cfg ForwardConfig, handler func(r *http.Request, w http.ResponseWriter)) (*ForwardAuthenticator, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if handler != nil {
+			handler(r, w)
+		}
+		if w.Header().Get("X-Scope-OrgID") == "" {
+			w.Header().Set("X-Scope-OrgID", "t1")
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	cfg.URL, cfg.Timeout = url, 5*time.Second
+	return NewForwardAuthenticator(cfg), &calls
+}
+
+func cacheTestRequest(path string) *http.Request {
+	req, _ := http.NewRequest(http.MethodGet, path, nil)
+	req.RemoteAddr = "1.2.3.4:5678"
+	req.Header.Set("Authorization", "Bearer t")
+	return req
+}
+
+func TestForwardAuthenticator_CacheMaxEntries_ShouldEvictLeastRecentlyUsed(t *testing.T) {
+	a, calls := newCacheTestAuthenticator(t, ForwardConfig{CacheTTL: time.Minute, CacheMaxEntries: 2}, nil)
+
+	authenticate := func(path string) {
+		t.Helper()
+		_, err := a.Authenticate(context.Background(), cacheTestRequest(path), ScopeMetricsRead)
+		require.NoError(t, err)
+	}
+
+	authenticate("/a")
+	authenticate("/b")
+	require.EqualValues(t, 2, calls.Load())
+
+	authenticate("/a") // Hit: makes /a more recently used than /b.
+	require.EqualValues(t, 2, calls.Load())
+
+	authenticate("/c") // Miss: the cache is full, so /b is evicted.
+	require.EqualValues(t, 3, calls.Load())
+	require.Equal(t, 2, a.cache.Len())
+
+	authenticate("/a")
+	require.EqualValues(t, 3, calls.Load(), "/a was recently used and must survive")
+
+	authenticate("/b")
+	require.EqualValues(t, 4, calls.Load(), "/b was least recently used and must have been evicted")
+}
+
+func TestForwardAuthenticator_CacheMaxEntries_ShouldBoundTheNumberOfEntries(t *testing.T) {
+	a, calls := newCacheTestAuthenticator(t, ForwardConfig{CacheTTL: time.Minute, CacheMaxEntries: 5}, nil)
+
+	for i := 0; i < 50; i++ {
+		_, err := a.Authenticate(context.Background(), cacheTestRequest(fmt.Sprintf("/p%d", i)), ScopeMetricsRead)
+		require.NoError(t, err)
+	}
+
+	require.EqualValues(t, 50, calls.Load())
+	require.Equal(t, 5, a.cache.Len())
+}
+
+func TestForwardAuthenticator_CacheShouldNotServeExpiredEntries(t *testing.T) {
+	t.Parallel()
+
+	const ttl = time.Second
+	a, calls := newCacheTestAuthenticator(t, ForwardConfig{CacheTTL: ttl, CacheMaxEntries: 10}, nil)
+
+	authenticate := func() {
+		t.Helper()
+		_, err := a.Authenticate(context.Background(), cacheTestRequest("/a"), ScopeMetricsRead)
+		require.NoError(t, err)
+	}
+
+	authenticate()
+	authenticate()
+	require.EqualValues(t, 1, calls.Load(), "the second request is a hit")
+
+	time.Sleep(ttl + 100*time.Millisecond)
+	authenticate()
+	require.EqualValues(t, 2, calls.Load(), "the entry passed its TTL and must be fetched again")
+}
+
+func TestForwardAuthenticator_CacheShouldDropExpiredEntriesWhenStoringANewResult(t *testing.T) {
+	t.Parallel()
+
+	const ttl = time.Second
+	a, _ := newCacheTestAuthenticator(t, ForwardConfig{CacheTTL: ttl, CacheMaxEntries: 10}, nil)
+
+	_, err := a.Authenticate(context.Background(), cacheTestRequest("/a"), ScopeMetricsRead)
+	require.NoError(t, err)
+	require.EqualValues(t, 0, a.cache.Metrics().Evictions)
+
+	time.Sleep(ttl + 100*time.Millisecond)
+	_, err = a.Authenticate(context.Background(), cacheTestRequest("/b"), ScopeMetricsRead)
+	require.NoError(t, err)
+
+	require.EqualValues(t, 1, a.cache.Metrics().Evictions, "/a expired before /b was stored and must have been dropped")
+}
+
+func TestForwardAuthenticator_CacheHitShouldNotExtendTheEntryLifetime(t *testing.T) {
+	a, calls := newCacheTestAuthenticator(t, ForwardConfig{CacheTTL: time.Minute, CacheMaxEntries: 10}, nil)
+
+	expiry := func() time.Time {
+		t.Helper()
+		items := a.cache.Items()
+		require.Len(t, items, 1)
+		for _, item := range items {
+			return item.ExpiresAt()
+		}
+		return time.Time{}
+	}
+
+	_, err := a.Authenticate(context.Background(), cacheTestRequest("/a"), ScopeMetricsRead)
+	require.NoError(t, err)
+	stored := expiry()
+
+	time.Sleep(20 * time.Millisecond)
+	_, err = a.Authenticate(context.Background(), cacheTestRequest("/a"), ScopeMetricsRead)
+	require.NoError(t, err)
+
+	require.EqualValues(t, 1, calls.Load(), "the second request is a hit")
+	require.True(t, stored.Equal(expiry()), "a hit must not push the expiry back")
+}
+
+func TestForwardAuthenticator_CacheExpiredEntryShouldNotEvictFreshEntries(t *testing.T) {
+	t.Parallel()
+
+	var aCalls atomic.Int32
+	a, calls := newCacheTestAuthenticator(t, ForwardConfig{CacheTTL: time.Minute, CacheMaxEntries: 2}, func(r *http.Request, w http.ResponseWriter) {
+		var body authRequestBody
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Path != "/a" {
+			return
+		}
+		if aCalls.Add(1) == 1 {
+			w.Header().Set("Cache-Control", "max-age=1")
+		} else {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+	})
+
+	authenticate := func(path string) {
+		t.Helper()
+		_, err := a.Authenticate(context.Background(), cacheTestRequest(path), ScopeMetricsRead)
+		require.NoError(t, err)
+	}
+
+	authenticate("/b") // Lives for the full minute.
+	authenticate("/a") // Lives for one second, and is now the most recently used.
+	time.Sleep(1100 * time.Millisecond)
+	require.EqualValues(t, 2, calls.Load())
+
+	authenticate("/a") // Expired. The refetch is not cached because of no-store.
+	authenticate("/c") // The cache has room only if /a's expired entry is dropped first.
+	require.EqualValues(t, 4, calls.Load())
+
+	authenticate("/b")
+	require.EqualValues(t, 4, calls.Load(), "/b is fresh and must not have been evicted for /c")
+}
+
+func TestForwardAuthenticator_CacheShouldBeSafeForConcurrentUse(t *testing.T) {
+	const (
+		workers    = 8
+		iterations = 200
+		paths      = 16
+		maxEntries = 4
+	)
+	a, _ := newCacheTestAuthenticator(t, ForwardConfig{CacheTTL: time.Minute, CacheMaxEntries: maxEntries}, func(r *http.Request, w http.ResponseWriter) {
+		var body authRequestBody
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("X-Scope-OrgID", strings.TrimPrefix(body.Path, "/"))
+	})
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				tenant := fmt.Sprintf("p%d", (w+i)%paths)
+				result, err := a.Authenticate(context.Background(), cacheTestRequest("/"+tenant), ScopeMetricsRead)
+				if err != nil {
+					t.Errorf("authenticate: %v", err)
+					return
+				}
+				if got := result.TenantIDs(); len(got) != 1 || got[0] != tenant {
+					t.Errorf("request for %s got tenants %v", tenant, got)
+					return
+				}
+				runtime.Gosched()
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	require.Equal(t, maxEntries, a.cache.Len())
+}
+
+func TestForwardAuthenticator_CacheShouldServeConcurrentHits(t *testing.T) {
+	const (
+		workers    = 8
+		iterations = 200
+		paths      = 4
+	)
+	a, calls := newCacheTestAuthenticator(t, ForwardConfig{CacheTTL: time.Minute, CacheMaxEntries: paths * 2}, func(r *http.Request, w http.ResponseWriter) {
+		var body authRequestBody
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("X-Scope-OrgID", strings.TrimPrefix(body.Path, "/"))
+	})
+
+	for p := 0; p < paths; p++ {
+		_, err := a.Authenticate(context.Background(), cacheTestRequest(fmt.Sprintf("/p%d", p)), ScopeMetricsRead)
+		require.NoError(t, err)
+	}
+	require.EqualValues(t, paths, calls.Load())
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			<-start
+			for i := 0; i < iterations; i++ {
+				tenant := fmt.Sprintf("p%d", (w+i)%paths)
+				result, err := a.Authenticate(context.Background(), cacheTestRequest("/"+tenant), ScopeMetricsRead)
+				if err != nil {
+					t.Errorf("authenticate: %v", err)
+					return
+				}
+				if got := result.TenantIDs(); len(got) != 1 || got[0] != tenant {
+					t.Errorf("request for %s got tenants %v", tenant, got)
+					return
+				}
+				runtime.Gosched()
+			}
+		}(w)
+	}
+	close(start)
+	wg.Wait()
+
+	require.EqualValues(t, paths, calls.Load(), "every concurrent request must be served from the cache")
 }
 
 func TestForwardAuthenticator_ShouldSendCacheKeyHeadersToAuthService(t *testing.T) {

@@ -16,6 +16,7 @@ Relevant flags:
 | `--forward-auth.url` | _(required)_ | URL the proxy POSTs to for every request |
 | `--forward-auth.timeout` | `5s` | Per-request timeout for calls to the auth service |
 | `--forward-auth.cache-ttl` | `0` (disabled) | How long to cache a successful auth result. Any duration must be a whole number of seconds, e.g. `5m`, `3s`, but not `1500ms`. |
+| `--forward-auth.cache-max-entries` | `10000` | Maximum number of cached auth results. When the cache is full, the least recently used entry is evicted. Must be at least `1` when `--forward-auth.cache-ttl` is positive |
 | `--forward-auth.cache-key-headers` | _(none)_ | Comma-separated request headers added to the cache key, on top of the built-in Grafana credential headers (see [Caching Behaviour](#caching-behaviour)) |
 
 ---
@@ -292,16 +293,25 @@ Implications for auth service design:
 - Results are cached **per distinct auth request**. Two requests share an entry only
   if scope, method, path, client IP and every keyed header are identical, so a token
   used against several paths, methods or scopes generates a separate entry for each.
-- Entries are bounded by TTL only, not by count. Only `200` responses are stored, so
-  an authenticated caller is the only one who can add entries (by varying a keyed
-  header or the request path). Keep the keyed header set small.
+- The cache holds at most `--forward-auth.cache-max-entries` results. When it is full,
+  the least recently used entry is evicted, so a burst of distinct requests (by varying
+  a keyed header or the request path) pushes out older entries and costs hit rate. The
+  limit counts entries, not bytes: the size of an entry depends on what your auth service
+  returns (tenant lists, label policies and extra response headers), so keep those
+  small. Only `200` responses are stored, so only an authenticated caller can add
+  entries. Keep the keyed header set small.
 - The cache is only populated on `200` responses. `401` and `403` responses are
   **not** cached — every rejected request hits the auth service.
 - If a credential is revoked, cached grants remain valid until the TTL expires.
   Set `--forward-auth.cache-ttl` accordingly or leave it at `0` to disable
   caching for security-sensitive environments.
 - The cache is in-process only (no external store). It is lost on proxy restart.
-- The cleanup interval is `2 × cache-ttl`.
+- An entry is never served after its lifetime (the TTL, or a shorter `max-age`), and a
+  cache hit does not extend it. Nothing removes expired entries in the background:
+  they are dropped, on a best-effort basis, just before each new result is cached, or
+  evicted when the cache is full. An expired entry therefore keeps its memory until the
+  next result is cached, and under concurrent load a fresh entry can occasionally be
+  evicted in its place.
 
 ---
 

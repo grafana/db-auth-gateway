@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -24,7 +25,9 @@ func BenchmarkForwardAuthenticator_CacheHit(b *testing.B) {
 
 	for name, tc := range tests {
 		b.Run(name, func(b *testing.B) {
+			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
 				w.Header().Set("X-Scope-OrgID", "t1")
 				w.WriteHeader(http.StatusOK)
 			}))
@@ -54,6 +57,49 @@ func BenchmarkForwardAuthenticator_CacheHit(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
+			b.StopTimer()
+			if got := calls.Load(); got != 1 {
+				b.Fatalf("auth service called %d times, want 1: iterations were not all cache hits", got)
+			}
 		})
+	}
+}
+
+func BenchmarkForwardAuthenticator_CacheHitParallel(b *testing.B) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("X-Scope-OrgID", "t1")
+		w.WriteHeader(http.StatusOK)
+	}))
+	b.Cleanup(srv.Close)
+
+	a := NewForwardAuthenticator(ForwardConfig{URL: srv.URL, Timeout: 5 * time.Second, CacheTTL: time.Hour})
+
+	const keys = 64
+	reqs := make([]*http.Request, keys)
+	for i := range reqs {
+		reqs[i], _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/loki/api/v1/query_range/%d", i), nil)
+		reqs[i].RemoteAddr = "1.2.3.4:5678"
+		reqs[i].Header.Set("Authorization", "Bearer "+strings.Repeat("a", 40))
+		if _, err := a.Authenticate(context.Background(), reqs[i], ScopeLogsRead); err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		ctx := context.Background()
+		for i := 0; pb.Next(); i++ {
+			if _, err := a.Authenticate(ctx, reqs[i%keys], ScopeLogsRead); err != nil {
+				b.Error(err)
+				return
+			}
+		}
+	})
+	b.StopTimer()
+	if got := calls.Load(); got != keys {
+		b.Fatalf("auth service called %d times, want %d: iterations were not all cache hits", got, keys)
 	}
 }
