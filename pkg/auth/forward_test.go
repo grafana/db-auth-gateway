@@ -330,6 +330,40 @@ func TestForwardAuthenticator_CacheKey(t *testing.T) {
 	}
 }
 
+func TestForwardCacheKey_ShouldKeepFieldBoundaries(t *testing.T) {
+	type fields struct{ scope, method, path, clientIP string }
+
+	tests := map[string]struct {
+		first, second fields
+	}{
+		"boundary between path and client IP": {
+			first:  fields{scope: "s", method: "GET", path: "/a", clientIP: "1.2.3.4"},
+			second: fields{scope: "s", method: "GET", path: "/a1", clientIP: ".2.3.4"},
+		},
+		"boundary between method and path": {
+			first:  fields{scope: "s", method: "GET", path: "/a", clientIP: "1.2.3.4"},
+			second: fields{scope: "s", method: "GET/", path: "a", clientIP: "1.2.3.4"},
+		},
+		"boundary between scope and method": {
+			first:  fields{scope: "metrics", method: "GET", path: "/a", clientIP: "1.2.3.4"},
+			second: fields{scope: "metricsG", method: "ET", path: "/a", clientIP: "1.2.3.4"},
+		},
+	}
+
+	keyFor := func(f fields) string {
+		req, err := http.NewRequest(http.MethodGet, "/", nil)
+		require.NoError(t, err)
+		req.Method, req.URL.Path = f.method, f.path
+		return forwardCacheKey(req, f.scope, f.clientIP, nil)
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			require.NotEqual(t, keyFor(tc.first), keyFor(tc.second))
+		})
+	}
+}
+
 func TestForwardAuthenticator_CacheShouldNotShareAcrossCookieCredentials(t *testing.T) {
 	var callCount atomic.Int32
 	_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -449,6 +483,10 @@ func TestForwardAuthenticator_CacheKeyHeaders_ShouldControlWhichHeadersSplitTheC
 		"value boundaries split the cache": {
 			firstHdr:  map[string][]string{"Cookie": {"a", "b"}},
 			secondHdr: map[string][]string{"Cookie": {"ab"}},
+		},
+		"value boundaries split the cache with equal counts": {
+			firstHdr:  map[string][]string{"Cookie": {"ab", "c"}},
+			secondHdr: map[string][]string{"Cookie": {"a", "bc"}},
 		},
 		"header present versus absent splits the cache": {
 			firstHdr:  map[string][]string{"Cookie": {""}},
