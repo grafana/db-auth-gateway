@@ -84,8 +84,9 @@ func (c *AuthConfig) RegisterFlags(f *flag.FlagSet) {
 	c.Forward.RegisterFlags(f)
 }
 
-// NewAuthenticator builds the auth.Authenticator selected by cfg.Type.
-func NewAuthenticator(cfg AuthConfig) (auth.Authenticator, error) {
+// NewAuthenticator builds the auth.Authenticator selected by cfg.Type and logs
+// the forward-auth cache settings when that type is selected.
+func NewAuthenticator(cfg AuthConfig, logger log.Logger) (auth.Authenticator, error) {
 	switch cfg.Type {
 	case AuthTrust:
 		return auth.NewTrust(), nil
@@ -93,7 +94,16 @@ func NewAuthenticator(cfg AuthConfig) (auth.Authenticator, error) {
 		if _, err := url.ParseRequestURI(cfg.Forward.URL); err != nil {
 			return nil, fmt.Errorf("invalid forward-auth.url %q: %w", cfg.Forward.URL, err)
 		}
-		return auth.NewForwardAuthenticator(cfg.Forward), nil
+		if err := cfg.Forward.Validate(); err != nil {
+			return nil, err
+		}
+		a := auth.NewForwardAuthenticator(cfg.Forward)
+		if keyHeaders := a.CacheKeyHeaders(); len(keyHeaders) > 0 {
+			level.Info(logger).Log("msg", "forward auth result caching enabled", "cache_ttl", cfg.Forward.CacheTTL, "cache_key_headers", strings.Join(keyHeaders, ","))
+		} else {
+			level.Info(logger).Log("msg", "forward auth result caching disabled", "cache_ttl", cfg.Forward.CacheTTL)
+		}
+		return a, nil
 	default:
 		return nil, fmt.Errorf("invalid auth.type %q", cfg.Type)
 	}

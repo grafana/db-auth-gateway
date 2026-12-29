@@ -198,7 +198,7 @@ func Main() {
 	// Set up the readiness handler to pass loadbalancer health checks
 	server.HTTP.Path("/").Methods("GET").HandlerFunc(readinessHandler)
 
-	authenticator, err := gateway.NewAuthenticator(gatewayConfig.Auth)
+	authenticator, err := gateway.NewAuthenticator(gatewayConfig.Auth, mainLogger)
 	exitOnError(err, "invalid auth configuration")
 
 	api, err := gateway.NewAPI(gatewayConfig, authenticator, prometheus.DefaultRegisterer, mainLogger)

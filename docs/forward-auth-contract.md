@@ -15,7 +15,9 @@ Relevant flags:
 |---|---|---|
 | `--forward-auth.url` | _(required)_ | URL the proxy POSTs to for every request |
 | `--forward-auth.timeout` | `5s` | Per-request timeout for calls to the auth service |
-| `--forward-auth.cache-ttl` | `0` (disabled) | How long to cache a successful auth result |
+| `--forward-auth.cache-ttl` | `0` (disabled) | How long to cache a successful auth result. Must be a whole number of seconds (for example `30s` or `5m`), matching the `delta-seconds` of `Cache-Control: max-age`; fractional values such as `1500ms` stop the proxy starting |
+| `--forward-auth.cache-key-headers` | _(Grafana credential headers, see [Caching Behaviour](#caching-behaviour))_ | Comma-separated request headers that form the cache key. Replaces the built-in list |
+| `--forward-auth.cache-key-extra-headers` | _(none)_ | Comma-separated request headers added to the cache key, on top of the built-in or replaced list |
 
 ---
 
@@ -59,6 +61,7 @@ always reflect the proxy's view of the request.
 |---|---|
 | `Authorization` | Copied verbatim from the original request |
 | `X-Forwarded-For` | Client IP address (port stripped) |
+| `X-Auth-Cache-Key-Headers` | Comma-separated names of the request headers whose values form the cache key. Sent only when `--forward-auth.cache-ttl` is positive; any value supplied by the client is always removed |
 | _(all others)_ | Copied verbatim from the original request |
 
 ### JSON Body
@@ -96,6 +99,7 @@ always reflect the proxy's view of the request.
 |---|---|---|---|
 | `X-Scope-OrgID` | Pipe-separated string | Yes | One or more tenant IDs to route the request under |
 | `X-Prom-Label-Policy` | `tenantID:<percent-encoded selector>` — repeated once per policy | No | Label selector policies to enforce per tenant |
+| `Cache-Control` | `no-store`, `no-cache`, `private`, `max-age=<seconds>` | No | Controls whether and for how long this result is cached. See [Caching Behaviour](#caching-behaviour). Not forwarded upstream |
 
 The response body is ignored.
 
@@ -232,12 +236,65 @@ Rules:
 When `--forward-auth.cache-ttl` is set to a positive duration, the proxy caches
 successful (`200`) auth results.
 
-**Cache key:** `Authorization header value` + `|` + `requiredScope`
+**Cache key:** a SHA-256 digest of `requiredScope`, the HTTP method, the request
+path, the resolved client IP (as sent in `X-Forwarded-For`) and the values of a
+fixed set of request headers.
+
+By default the headers are those Grafana uses to carry credentials or caller
+identity to a data source:
+
+| Header | Carries |
+|---|---|
+| `Authorization` | Basic auth, API key, OAuth pass-through or a plugin route token |
+| `X-DS-Authorization` | Client-supplied override that Grafana's data source proxy rewrites to `Authorization` |
+| `X-Id-Token` | OIDC ID token sent with OAuth pass-through |
+| `X-Grafana-Id` | Grafana's signed ID token for the signed-in user |
+| `X-Access-Token` | Exchanged access token used as the caller's identity |
+| `Cookie` | Session cookies, when the data source keeps cookies |
+| `X-Grafana-Org-Id` | Grafana organisation, sent on alert evaluations |
+| `X-Grafana-User` | Login of the signed-in user, when `send_user_header` is on |
+
+Headers outside the set do not affect the key, so per-request headers such as
+`X-Request-ID`, `Traceparent`, `User-Agent` and Grafana's per-request
+`X-Grafana-Request-Id` / `X-Grafana-Signed-Request-Id` do not defeat the cache.
+
+Use `--forward-auth.cache-key-extra-headers` to add headers (for example a JWT or
+auth-proxy header configured in Grafana, or a data source custom header), or
+`--forward-auth.cache-key-headers` to replace the built-in set. Entries must be
+valid HTTP header names. An empty entry (for example a stray comma) stops the proxy
+starting. When caching is on, the proxy logs the TTL and the effective header list at
+startup.
+
+**Telling the proxy what to cache.** When caching is on, the proxy sends the names
+of the keyed headers in `X-Auth-Cache-Key-Headers`. If your decision depends on a
+request header that is not in that list, respond with `Cache-Control: no-store` (or
+`private`) and the proxy will not cache that result. You can add more headers as required via `--forward-auth.cache-key-extra-headers`
+
+| `Cache-Control` on a `200` | Effect |
+|---|---|
+| _(absent)_ | Cached for `--forward-auth.cache-ttl` |
+| `no-store`, `no-cache`, `private` | Not cached |
+| `max-age=N` (`N` is one or more digits, `N > 0`) | Cached for `N` seconds, or the configured TTL if that is shorter |
+| `max-age=0`, or a `max-age` argument that is empty, signed, fractional, non-numeric or too large for a 64-bit integer | Not cached |
+| Any other directive, or any value containing a double quote | Not cached |
+
+Directive names are case-insensitive. Only `max-age` is understood, so a
+result is not cached if any `Cache-Control` value contains another directive,
+including `no-store`, `no-cache` and `private`, but also `public`,
+`must-revalidate` and malformed ones such as `max-age:0`. The proxy does not parse
+quoted strings, so a value containing a double quote is not cached either, nor is
+a `max-age` with an invalid argument (RFC 9111 requires senders to use the
+unquoted form of `max-age`). Empty list elements, such as a trailing comma, are
+ignored. The proxy removes `Cache-Control` before proxying the request upstream.
 
 Implications for auth service design:
 
-- Results are cached **per-credential per-scope**. A user with a token that has
-  multiple scopes will generate a separate cache entry for each scope.
+- Results are cached **per distinct auth request**. Two requests share an entry only
+  if scope, method, path, client IP and every keyed header are identical, so a token
+  used against several paths, methods or scopes generates a separate entry for each.
+- Entries are bounded by TTL only, not by count. Only `200` responses are stored, so
+  an authenticated caller is the only one who can add entries (by varying a keyed
+  header or the request path). Keep the keyed header set small.
 - The cache is only populated on `200` responses. `401` and `403` responses are
   **not** cached — every rejected request hits the auth service.
 - If a credential is revoked, cached grants remain valid until the TTL expires.

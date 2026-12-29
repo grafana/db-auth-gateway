@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -268,5 +269,409 @@ func TestForwardAuthenticator_HeadersForwarded(t *testing.T) {
 	}
 	if gotXFF != "10.0.0.1" {
 		t.Errorf("expected X-Forwarded-For '10.0.0.1', got %q", gotXFF)
+	}
+}
+
+func TestForwardAuthenticator_CacheKey(t *testing.T) {
+	newReq := func(method, path, clientIP string, headers map[string]string) *http.Request {
+		req, _ := http.NewRequest(method, path, nil)
+		req.RemoteAddr = clientIP + ":5678"
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		return req
+	}
+
+	base := newReq(http.MethodGet, "/a", "1.2.3.4", map[string]string{"Authorization": "Bearer t"})
+
+	tests := map[string]struct {
+		other      *http.Request
+		wantShared bool
+	}{
+		"identical request shares an entry": {
+			other:      newReq(http.MethodGet, "/a", "1.2.3.4", map[string]string{"Authorization": "Bearer t"}),
+			wantShared: true,
+		},
+		"different path does not share": {
+			other: newReq(http.MethodGet, "/b", "1.2.3.4", map[string]string{"Authorization": "Bearer t"}),
+		},
+		"different method does not share": {
+			other: newReq(http.MethodPost, "/a", "1.2.3.4", map[string]string{"Authorization": "Bearer t"}),
+		},
+		"different client IP does not share": {
+			other: newReq(http.MethodGet, "/a", "5.6.7.8", map[string]string{"Authorization": "Bearer t"}),
+		},
+		"different credential does not share": {
+			other: newReq(http.MethodGet, "/a", "1.2.3.4", map[string]string{"Authorization": "Bearer u"}),
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var callCount atomic.Int32
+			_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+				callCount.Add(1)
+				w.Header().Set("X-Scope-OrgID", "t1")
+				w.WriteHeader(http.StatusOK)
+			})
+			a := NewForwardAuthenticator(ForwardConfig{URL: url, Timeout: 5 * time.Second, CacheTTL: time.Minute})
+
+			_, err := a.Authenticate(context.Background(), base, ScopeMetricsRead)
+			require.NoError(t, err)
+			_, err = a.Authenticate(context.Background(), tc.other, ScopeMetricsRead)
+			require.NoError(t, err)
+
+			if tc.wantShared {
+				require.EqualValues(t, 1, callCount.Load())
+			} else {
+				require.EqualValues(t, 2, callCount.Load())
+			}
+		})
+	}
+}
+
+func TestForwardAuthenticator_CacheShouldNotShareAcrossCookieCredentials(t *testing.T) {
+	var callCount atomic.Int32
+	_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+		callCount.Add(1)
+		w.Header().Set("X-Scope-OrgID", r.Header.Get("Cookie"))
+		w.WriteHeader(http.StatusOK)
+	})
+	a := NewForwardAuthenticator(ForwardConfig{URL: url, Timeout: 5 * time.Second, CacheTTL: time.Minute})
+
+	for _, tenant := range []string{"tenant-a", "tenant-b"} {
+		req, _ := http.NewRequest(http.MethodGet, "/metrics", nil)
+		req.RemoteAddr = "1.2.3.4:5678"
+		req.Header.Set("Cookie", tenant)
+
+		result, err := a.Authenticate(context.Background(), req, ScopeMetricsRead)
+		require.NoError(t, err)
+		require.Equal(t, []string{tenant}, result.TenantIDs())
+	}
+	require.EqualValues(t, 2, callCount.Load())
+}
+
+func TestForwardAuthenticator_CacheShouldNotRetainRawCredential(t *testing.T) {
+	_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Scope-OrgID", "t1")
+		w.WriteHeader(http.StatusOK)
+	})
+	a := NewForwardAuthenticator(ForwardConfig{URL: url, Timeout: 5 * time.Second, CacheTTL: time.Minute})
+
+	req, _ := http.NewRequest(http.MethodGet, "/metrics", nil)
+	req.RemoteAddr = "1.2.3.4:5678"
+	req.Header.Set("Authorization", "Bearer super-secret-token")
+	_, err := a.Authenticate(context.Background(), req, ScopeMetricsRead)
+	require.NoError(t, err)
+
+	items := a.cache.Items()
+	require.Len(t, items, 1)
+	for key := range items {
+		require.NotContains(t, key, "super-secret-token")
+	}
+}
+
+func TestCacheKeyHeaderNames_ShouldResolveEffectiveHeaders(t *testing.T) {
+	tests := map[string]struct {
+		cfg  ForwardConfig
+		want []string
+	}{
+		"defaults when nothing is configured": {
+			cfg:  ForwardConfig{},
+			want: defaultCacheKeyHeaders,
+		},
+		"extra headers are added to the defaults": {
+			cfg:  ForwardConfig{CacheKeyExtraHeaders: []string{"x-jwt-assertion"}},
+			want: append([]string{"X-Jwt-Assertion"}, defaultCacheKeyHeaders...),
+		},
+		"headers replace the defaults": {
+			cfg:  ForwardConfig{CacheKeyHeaders: []string{"X-Api-Key"}},
+			want: []string{"X-Api-Key"},
+		},
+		"extra headers are added to a replaced list": {
+			cfg:  ForwardConfig{CacheKeyHeaders: []string{"X-Api-Key"}, CacheKeyExtraHeaders: []string{"Cookie"}},
+			want: []string{"Cookie", "X-Api-Key"},
+		},
+		"names are canonicalised, trimmed and de-duplicated": {
+			cfg:  ForwardConfig{CacheKeyHeaders: []string{" x-api-key", "X-API-KEY", ""}},
+			want: []string{"X-Api-Key"},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := cacheKeyHeaderNames(tc.cfg)
+			require.ElementsMatch(t, tc.want, got)
+			require.True(t, sort.StringsAreSorted(got))
+		})
+	}
+}
+
+func TestForwardAuthenticator_CacheKeyHeaders_ShouldControlWhichHeadersSplitTheCache(t *testing.T) {
+	tests := map[string]struct {
+		cfg        ForwardConfig
+		firstHdr   map[string][]string
+		secondHdr  map[string][]string
+		wantShared bool
+	}{
+		"unlisted header does not split the cache": {
+			firstHdr:   map[string][]string{"Authorization": {"Bearer t"}, "X-Request-Id": {"1"}},
+			secondHdr:  map[string][]string{"Authorization": {"Bearer t"}, "X-Request-Id": {"2"}},
+			wantShared: true,
+		},
+		"default organisation header splits the cache": {
+			firstHdr:  map[string][]string{"X-Grafana-Org-Id": {"1"}},
+			secondHdr: map[string][]string{"X-Grafana-Org-Id": {"2"}},
+		},
+		"default credential header splits the cache": {
+			firstHdr:  map[string][]string{"X-Grafana-Id": {"a"}},
+			secondHdr: map[string][]string{"X-Grafana-Id": {"b"}},
+		},
+		"extra header splits the cache": {
+			cfg:       ForwardConfig{CacheKeyExtraHeaders: []string{"X-Jwt-Assertion"}},
+			firstHdr:  map[string][]string{"Authorization": {"Bearer t"}, "X-Jwt-Assertion": {"a"}},
+			secondHdr: map[string][]string{"Authorization": {"Bearer t"}, "X-Jwt-Assertion": {"b"}},
+		},
+		"header outside a replaced list does not split the cache": {
+			cfg:        ForwardConfig{CacheKeyHeaders: []string{"X-Api-Key"}},
+			firstHdr:   map[string][]string{"Authorization": {"Bearer a"}, "X-Api-Key": {"k"}},
+			secondHdr:  map[string][]string{"Authorization": {"Bearer b"}, "X-Api-Key": {"k"}},
+			wantShared: true,
+		},
+		"header in a replaced list splits the cache": {
+			cfg:       ForwardConfig{CacheKeyHeaders: []string{"X-Api-Key"}},
+			firstHdr:  map[string][]string{"X-Api-Key": {"k1"}},
+			secondHdr: map[string][]string{"X-Api-Key": {"k2"}},
+		},
+		"value order splits the cache": {
+			firstHdr:  map[string][]string{"Cookie": {"a", "b"}},
+			secondHdr: map[string][]string{"Cookie": {"b", "a"}},
+		},
+		"value boundaries split the cache": {
+			firstHdr:  map[string][]string{"Cookie": {"a", "b"}},
+			secondHdr: map[string][]string{"Cookie": {"ab"}},
+		},
+		"header present versus absent splits the cache": {
+			firstHdr:  map[string][]string{"Cookie": {""}},
+			secondHdr: map[string][]string{},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var callCount atomic.Int32
+			_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+				callCount.Add(1)
+				w.Header().Set("X-Scope-OrgID", "t1")
+				w.WriteHeader(http.StatusOK)
+			})
+			cfg := tc.cfg
+			cfg.URL, cfg.Timeout, cfg.CacheTTL = url, 5*time.Second, time.Minute
+			a := NewForwardAuthenticator(cfg)
+
+			for _, hdr := range []map[string][]string{tc.firstHdr, tc.secondHdr} {
+				req, _ := http.NewRequest(http.MethodGet, "/metrics", nil)
+				req.RemoteAddr = "1.2.3.4:5678"
+				for k, vs := range hdr {
+					req.Header[k] = vs
+				}
+				_, err := a.Authenticate(context.Background(), req, ScopeMetricsRead)
+				require.NoError(t, err)
+			}
+
+			if tc.wantShared {
+				require.EqualValues(t, 1, callCount.Load())
+			} else {
+				require.EqualValues(t, 2, callCount.Load())
+			}
+		})
+	}
+}
+
+func TestForwardAuthenticator_CacheShouldIsolateScopes(t *testing.T) {
+	var callCount atomic.Int32
+	_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+		callCount.Add(1)
+		w.Header().Set("X-Scope-OrgID", "t1")
+		w.WriteHeader(http.StatusOK)
+	})
+	a := NewForwardAuthenticator(ForwardConfig{URL: url, Timeout: 5 * time.Second, CacheTTL: time.Minute})
+
+	req, _ := http.NewRequest(http.MethodGet, "/metrics", nil)
+	req.RemoteAddr = "1.2.3.4:5678"
+	req.Header.Set("Authorization", "Bearer t")
+	for _, scope := range []string{ScopeMetricsRead, ScopeMetricsWrite} {
+		_, err := a.Authenticate(context.Background(), req, scope)
+		require.NoError(t, err)
+	}
+	require.EqualValues(t, 2, callCount.Load())
+}
+
+func TestForwardAuthenticator_CacheShouldKeyOnContextClientIPOverRemoteAddr(t *testing.T) {
+	var callCount atomic.Int32
+	_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+		callCount.Add(1)
+		w.Header().Set("X-Scope-OrgID", "t1")
+		w.WriteHeader(http.StatusOK)
+	})
+	a := NewForwardAuthenticator(ForwardConfig{URL: url, Timeout: 5 * time.Second, CacheTTL: time.Minute})
+
+	for _, clientIP := range []string{"9.9.9.1", "9.9.9.2"} {
+		req, _ := http.NewRequest(http.MethodGet, "/metrics", nil)
+		req.RemoteAddr = "1.2.3.4:5678"
+		req.Header.Set("Authorization", "Bearer t")
+		ctx := clientip.InjectClientIP(context.Background(), clientIP)
+
+		_, err := a.Authenticate(ctx, req, ScopeMetricsRead)
+		require.NoError(t, err)
+	}
+	require.EqualValues(t, 2, callCount.Load())
+}
+
+func TestForwardAuthenticator_CacheLifetime_ShouldDecideWhetherAndHowLongToCache(t *testing.T) {
+	tests := map[string]struct {
+		ttl          time.Duration
+		cacheControl []string
+		wantCached   bool
+		wantLifetime time.Duration
+	}{
+		"no Cache-Control uses the configured TTL":      {ttl: time.Minute, wantCached: true, wantLifetime: time.Minute},
+		"no-store is not cached":                        {ttl: time.Minute, cacheControl: []string{"no-store"}},
+		"no-cache is not cached":                        {ttl: time.Minute, cacheControl: []string{"no-cache"}},
+		"private is not cached":                         {ttl: time.Minute, cacheControl: []string{"private"}},
+		"directive names are case-insensitive":          {ttl: time.Minute, cacheControl: []string{"No-Store"}},
+		"no-store in a later header value is honoured":  {ttl: time.Minute, cacheControl: []string{"max-age=30", "no-store"}},
+		"no-store among other directives":               {ttl: time.Minute, cacheControl: []string{"max-age=30, no-store"}},
+		"max-age zero is not cached":                    {ttl: time.Minute, cacheControl: []string{"max-age=0"}},
+		"max-age shortens the lifetime":                 {ttl: time.Minute, cacheControl: []string{"max-age=10"}, wantCached: true, wantLifetime: 10 * time.Second},
+		"max-age with surrounding whitespace":           {ttl: time.Minute, cacheControl: []string{"  max-age = 10 "}, wantCached: true, wantLifetime: 10 * time.Second},
+		"smallest of several max-age values wins":       {ttl: time.Minute, cacheControl: []string{"max-age=30", "max-age=10"}, wantCached: true, wantLifetime: 10 * time.Second},
+		"max-age cannot extend the configured TTL":      {ttl: time.Minute, cacheControl: []string{"max-age=3600"}, wantCached: true, wantLifetime: time.Minute},
+		"max-age equal to the TTL":                      {ttl: time.Minute, cacheControl: []string{"max-age=60"}, wantCached: true, wantLifetime: time.Minute},
+		"unknown directive is not cached":               {ttl: time.Minute, cacheControl: []string{"public"}},
+		"unknown directive beside max-age not cached":   {ttl: time.Minute, cacheControl: []string{"max-age=10, must-revalidate"}},
+		"unknown directive in a later value not cached": {ttl: time.Minute, cacheControl: []string{"max-age=10", "immutable"}},
+		"directive with a colon is not cached":          {ttl: time.Minute, cacheControl: []string{"max-age:0"}},
+		"empty list elements are ignored":               {ttl: time.Minute, cacheControl: []string{" , max-age=10,, "}, wantCached: true, wantLifetime: 10 * time.Second},
+		"empty header value uses the configured TTL":    {ttl: time.Minute, cacheControl: []string{""}, wantCached: true, wantLifetime: time.Minute},
+		"max-age without an argument is not cached":     {ttl: time.Minute, cacheControl: []string{"max-age"}},
+		"max-age with an empty argument is not cached":  {ttl: time.Minute, cacheControl: []string{"max-age="}},
+		"max-age that is not a number is not cached":    {ttl: time.Minute, cacheControl: []string{"max-age=soon"}},
+		"negative max-age is not cached":                {ttl: time.Minute, cacheControl: []string{"max-age=-5"}},
+		"signed max-age is not cached":                  {ttl: time.Minute, cacheControl: []string{"max-age=+5"}},
+		"fractional max-age is not cached":              {ttl: time.Minute, cacheControl: []string{"max-age=1.5"}},
+		"max-age too large for an integer not cached":   {ttl: time.Minute, cacheControl: []string{"max-age=99999999999999999999"}},
+		"overflowing max-age cannot extend the TTL":     {ttl: time.Minute, cacheControl: []string{"max-age=10000000000"}, wantCached: true, wantLifetime: time.Minute},
+		"quoted max-age is not cached":                  {ttl: time.Minute, cacheControl: []string{`max-age="10"`}},
+		"unbalanced quote in max-age is not cached":     {ttl: time.Minute, cacheControl: []string{`max-age="10`}},
+		"quote in an unrelated directive is not cached": {ttl: time.Minute, cacheControl: []string{`ext="a", max-age=10`}},
+		"quote in a later header value is not cached":   {ttl: time.Minute, cacheControl: []string{"max-age=10", `ext="a"`}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			a := &ForwardAuthenticator{cfg: ForwardConfig{CacheTTL: tc.ttl}}
+
+			h := http.Header{}
+			for _, v := range tc.cacheControl {
+				h.Add("Cache-Control", v)
+			}
+
+			lifetime, cached := a.cacheLifetime(h)
+			require.Equal(t, tc.wantCached, cached)
+			if tc.wantCached {
+				require.Equal(t, tc.wantLifetime, lifetime)
+			}
+		})
+	}
+}
+
+func TestForwardAuthenticator_CacheControl_ShouldControlStoredEntry(t *testing.T) {
+	tests := map[string]struct {
+		cacheControl string
+		wantCached   bool
+		wantMaxLife  time.Duration
+	}{
+		"no-store stores nothing":       {cacheControl: "no-store"},
+		"unparseable value stores none": {cacheControl: `max-age="10"`},
+		"max-age shortens the entry":    {cacheControl: "max-age=10", wantCached: true, wantMaxLife: 10 * time.Second},
+		"absent uses the TTL":           {wantCached: true, wantMaxLife: time.Minute},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if tc.cacheControl != "" {
+					w.Header().Set("Cache-Control", tc.cacheControl)
+				}
+				w.Header().Set("X-Scope-OrgID", "t1")
+				w.WriteHeader(http.StatusOK)
+			})
+			a := NewForwardAuthenticator(ForwardConfig{URL: url, Timeout: 5 * time.Second, CacheTTL: time.Minute})
+
+			req, _ := http.NewRequest(http.MethodGet, "/metrics", nil)
+			req.RemoteAddr = "1.2.3.4:5678"
+			req.Header.Set("Authorization", "Bearer t")
+
+			before := time.Now()
+			result, err := a.Authenticate(context.Background(), req, ScopeMetricsRead)
+			after := time.Now()
+			require.NoError(t, err)
+			require.Empty(t, result.ExtraHeaders().Values("Cache-Control"), "Cache-Control is a directive to the gateway and must not reach the upstream")
+
+			items := a.cache.Items()
+			if !tc.wantCached {
+				require.Empty(t, items)
+				return
+			}
+			require.Len(t, items, 1)
+			for _, item := range items {
+				expiry := time.Unix(0, item.Expiration)
+				require.False(t, expiry.Before(before.Add(tc.wantMaxLife)), "entry expires too early")
+				require.False(t, expiry.After(after.Add(tc.wantMaxLife)), "entry outlives the allowed lifetime")
+			}
+		})
+	}
+}
+
+func TestForwardAuthenticator_ShouldSendCacheKeyHeadersToAuthService(t *testing.T) {
+	tests := map[string]struct {
+		cfg    ForwardConfig
+		want   string
+		wantIn bool
+	}{
+		"caching on sends the effective key headers": {
+			cfg:    ForwardConfig{CacheTTL: time.Minute, CacheKeyHeaders: []string{"x-api-key"}, CacheKeyExtraHeaders: []string{"Cookie"}},
+			want:   "Cookie,X-Api-Key",
+			wantIn: true,
+		},
+		"caching off sends nothing": {
+			cfg: ForwardConfig{},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			_, url := newForwardServer(t, func(w http.ResponseWriter, r *http.Request) {
+				got = r.Header.Values(cacheKeyHeadersRequestHeader)
+				w.Header().Set("X-Scope-OrgID", "t1")
+				w.WriteHeader(http.StatusOK)
+			})
+			tc.cfg.URL, tc.cfg.Timeout = url, 5*time.Second
+			a := NewForwardAuthenticator(tc.cfg)
+
+			req, _ := http.NewRequest(http.MethodGet, "/metrics", nil)
+			req.RemoteAddr = "1.2.3.4:5678"
+			req.Header.Set(cacheKeyHeadersRequestHeader, "X-Spoofed")
+			_, err := a.Authenticate(context.Background(), req, ScopeMetricsRead)
+			require.NoError(t, err)
+
+			if tc.wantIn {
+				require.Equal(t, []string{tc.want}, got)
+			} else {
+				require.Empty(t, got, "a client-supplied value must not reach the auth service")
+			}
+		})
 	}
 }
