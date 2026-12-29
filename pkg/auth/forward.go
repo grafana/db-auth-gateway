@@ -131,13 +131,13 @@ func cacheKeyHeaderNames(cfg ForwardConfig) []string {
 	return out
 }
 
-// responseHeadersToStrip lists headers added by Go's HTTP server stack,
-// describing the auth response body, or directing the gateway's cache
-// (Cache-Control) that must not be forwarded onto the upstream proxied request. X-Scope-OrgID and X-Prom-Label-Policy are not
-// stripped here because AuthResultHeaders overwrites them with the parsed
-// versions.
 const cacheKeyHeadersRequestHeader = "X-Auth-Cache-Key-Headers"
 
+// responseHeadersToStrip lists headers added by Go's HTTP server stack,
+// describing the auth response body, or directing the gateway's cache
+// (Cache-Control) that must not be forwarded onto the upstream proxied
+// request. X-Scope-OrgID and X-Prom-Label-Policy are not stripped here because
+// AuthResultHeaders overwrites them with the parsed versions.
 var responseHeadersToStrip = []string{
 	"Content-Length",
 	"Content-Type",
