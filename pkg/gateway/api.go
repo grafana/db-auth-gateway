@@ -99,7 +99,7 @@ func NewAuthenticator(cfg AuthConfig, logger log.Logger) (auth.Authenticator, er
 		}
 		a := auth.NewForwardAuthenticator(cfg.Forward)
 		if keyHeaders := a.CacheKeyHeaders(); len(keyHeaders) > 0 {
-			level.Info(logger).Log("msg", "forward auth result caching enabled", "cache_ttl", cfg.Forward.CacheTTL, "cache_key_headers", strings.Join(keyHeaders, ","))
+			level.Info(logger).Log("msg", "forward auth result caching enabled", "cache_ttl", cfg.Forward.CacheTTL, "cache_max_entries", cfg.Forward.CacheMaxEntries, "cache_key_headers", strings.Join(keyHeaders, ","))
 		} else {
 			level.Info(logger).Log("msg", "forward auth result caching disabled", "cache_ttl", cfg.Forward.CacheTTL)
 		}

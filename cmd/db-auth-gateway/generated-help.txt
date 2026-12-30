@@ -17,6 +17,8 @@ Usage of ./bin/db-auth-gateway:
     	Enable h2c.  This is required for HTTP2/GRPC without TLS.
   -forward-auth.cache-key-headers comma-separated-list-of-strings
     	Comma-separated request headers added to the auth cache key, on top of the built-in Grafana credential headers
+  -forward-auth.cache-max-entries int
+    	Maximum number of auth results to cache. The least recently used entry is evicted when the cache is full (default 10000)
   -forward-auth.cache-ttl duration
     	TTL for caching auth results, in whole seconds (0 disables caching)
   -forward-auth.timeout duration

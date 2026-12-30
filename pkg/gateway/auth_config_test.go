@@ -68,6 +68,7 @@ func TestNewAuthenticator_ForwardShouldRejectInvalidCacheKeyHeaders(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			tc.forward.URL = "http://auth.example/verify"
 			tc.forward.CacheTTL = time.Minute
+			tc.forward.CacheMaxEntries = 10
 
 			a, err := NewAuthenticator(AuthConfig{Type: AuthForward, Forward: tc.forward}, log.NewNopLogger())
 			require.Error(t, err)
@@ -101,11 +102,34 @@ func TestNewAuthenticator_ForwardShouldAcceptWholeSecondCacheTTL(t *testing.T) {
 	for _, ttl := range []time.Duration{0, time.Second, 90 * time.Second, time.Hour} {
 		a, err := NewAuthenticator(AuthConfig{
 			Type:    AuthForward,
-			Forward: auth.ForwardConfig{URL: "http://auth.example/verify", CacheTTL: ttl},
+			Forward: auth.ForwardConfig{URL: "http://auth.example/verify", CacheTTL: ttl, CacheMaxEntries: 10},
 		}, log.NewNopLogger())
 		require.NoError(t, err, "ttl %s", ttl)
 		assert.NotNil(t, a)
 	}
+}
+
+func TestNewAuthenticator_ForwardShouldRejectInvalidCacheMaxEntries(t *testing.T) {
+	for name, maxEntries := range map[string]int{"zero": 0, "negative": -1} {
+		t.Run(name, func(t *testing.T) {
+			a, err := NewAuthenticator(AuthConfig{
+				Type:    AuthForward,
+				Forward: auth.ForwardConfig{URL: "http://auth.example/verify", CacheTTL: time.Minute, CacheMaxEntries: maxEntries},
+			}, log.NewNopLogger())
+			require.Error(t, err)
+			assert.Nil(t, a)
+			assert.Contains(t, err.Error(), "forward-auth.cache-max-entries")
+		})
+	}
+}
+
+func TestNewAuthenticator_ForwardShouldIgnoreCacheMaxEntriesWhenCachingIsOff(t *testing.T) {
+	a, err := NewAuthenticator(AuthConfig{
+		Type:    AuthForward,
+		Forward: auth.ForwardConfig{URL: "http://auth.example/verify", CacheMaxEntries: 0},
+	}, log.NewNopLogger())
+	require.NoError(t, err)
+	assert.NotNil(t, a)
 }
 
 func TestNewAuthenticator_ForwardShouldLogCacheSettings(t *testing.T) {
@@ -120,12 +144,13 @@ func TestNewAuthenticator_ForwardShouldLogCacheSettings(t *testing.T) {
 			wantAbsent:   []string{"cache_key_headers"},
 		},
 		"enabled cache logs the duration and the default headers": {
-			forward:      auth.ForwardConfig{CacheTTL: 30 * time.Second},
-			wantContains: []string{"caching enabled", "cache_ttl=30s", "cache_key_headers=Authorization,Cookie,X-Access-Token,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token,X-Scope-Orgid"},
+			forward:      auth.ForwardConfig{CacheTTL: 30 * time.Second, CacheMaxEntries: 500},
+			wantContains: []string{"caching enabled", "cache_ttl=30s", "cache_max_entries=500", "cache_key_headers=Authorization,Cookie,X-Access-Token,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token,X-Scope-Orgid"},
 		},
 		"enabled cache logs the configured headers beside the defaults": {
 			forward: auth.ForwardConfig{
 				CacheTTL:        time.Minute,
+				CacheMaxEntries: 10,
 				CacheKeyHeaders: []string{"x-api-key", "X-Jwt-Assertion"},
 			},
 			wantContains: []string{"cache_ttl=1m0s", "cache_key_headers=Authorization,Cookie,X-Access-Token,X-Api-Key,X-Ds-Authorization,X-Grafana-Id,X-Grafana-Org-Id,X-Grafana-User,X-Id-Token,X-Jwt-Assertion,X-Scope-Orgid"},
@@ -162,7 +187,7 @@ func TestAuthConfig_RegisterFlags(t *testing.T) {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	cfg.RegisterFlags(fs)
 
-	for _, name := range []string{"auth.type", "forward-auth.url", "forward-auth.timeout", "forward-auth.cache-ttl", "forward-auth.cache-key-headers"} {
+	for _, name := range []string{"auth.type", "forward-auth.url", "forward-auth.timeout", "forward-auth.cache-ttl", "forward-auth.cache-max-entries", "forward-auth.cache-key-headers"} {
 		assert.NotNil(t, fs.Lookup(name), "flag %q should be registered", name)
 	}
 
@@ -171,6 +196,7 @@ func TestAuthConfig_RegisterFlags(t *testing.T) {
 		"-forward-auth.url=http://auth.example/verify",
 		"-forward-auth.timeout=2s",
 		"-forward-auth.cache-ttl=30s",
+		"-forward-auth.cache-max-entries=500",
 		"-forward-auth.cache-key-headers=X-Api-Key,Cookie",
 	}))
 
@@ -178,6 +204,7 @@ func TestAuthConfig_RegisterFlags(t *testing.T) {
 	assert.Equal(t, "http://auth.example/verify", cfg.Forward.URL)
 	assert.Equal(t, 2*time.Second, cfg.Forward.Timeout)
 	assert.Equal(t, 30*time.Second, cfg.Forward.CacheTTL)
+	assert.Equal(t, 500, cfg.Forward.CacheMaxEntries)
 	assert.Equal(t, []string{"X-Api-Key", "Cookie"}, []string(cfg.Forward.CacheKeyHeaders))
 }
 
@@ -191,4 +218,5 @@ func TestAuthConfig_RegisterFlags_Defaults(t *testing.T) {
 	assert.Equal(t, "", cfg.Forward.URL)
 	assert.Equal(t, 5*time.Second, cfg.Forward.Timeout)
 	assert.Equal(t, time.Duration(0), cfg.Forward.CacheTTL)
+	assert.Equal(t, 10000, cfg.Forward.CacheMaxEntries)
 }

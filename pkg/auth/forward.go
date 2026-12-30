@@ -21,7 +21,7 @@ import (
 
 	"github.com/grafana/dskit/flagext"
 	"github.com/grafana/dskit/user"
-	gocache "github.com/patrickmn/go-cache"
+	"github.com/jellydator/ttlcache/v3"
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/grafana/db-auth-gateway/pkg/middleware/clientip"
@@ -32,8 +32,11 @@ type ForwardConfig struct {
 	URL             string
 	Timeout         time.Duration
 	CacheTTL        time.Duration
+	CacheMaxEntries int
 	CacheKeyHeaders flagext.StringSliceCSV
 }
+
+const defaultCacheMaxEntries = 10000
 
 // defaultCacheKeyHeaders lists the headers Grafana uses to carry credentials,
 // caller identity or the requested tenant to a data source: Authorization
@@ -63,6 +66,7 @@ func (c *ForwardConfig) RegisterFlags(f *flag.FlagSet) {
 	f.StringVar(&c.URL, "forward-auth.url", "", "URL of the external auth service (required when auth.type=forward_auth)")
 	f.DurationVar(&c.Timeout, "forward-auth.timeout", 5*time.Second, "Timeout for requests to the external auth service")
 	f.DurationVar(&c.CacheTTL, "forward-auth.cache-ttl", 0, "TTL for caching auth results, in whole seconds (0 disables caching)")
+	f.IntVar(&c.CacheMaxEntries, "forward-auth.cache-max-entries", defaultCacheMaxEntries, "Maximum number of auth results to cache. The least recently used entry is evicted when the cache is full")
 	f.Var(&c.CacheKeyHeaders, "forward-auth.cache-key-headers", "Comma-separated request headers added to the auth cache key, on top of the built-in Grafana credential headers")
 }
 
@@ -70,17 +74,21 @@ func (c *ForwardConfig) RegisterFlags(f *flag.FlagSet) {
 type ForwardAuthenticator struct {
 	cfg    ForwardConfig
 	client *http.Client
-	cache  *gocache.Cache
+	cache  *ttlcache.Cache[string, AuthResult]
 
 	cacheKeyHeaders []string
 }
 
 // Validate returns an error if CacheTTL is negative or not a whole number of
-// seconds, or if any configured cache key header name is empty or is not a
-// valid HTTP header field name.
+// seconds, if caching is enabled and CacheMaxEntries is less than 1, or if any
+// configured cache key header name is empty or is not a valid HTTP header
+// field name.
 func (c ForwardConfig) Validate() error {
 	if c.CacheTTL < 0 || c.CacheTTL%time.Second != 0 {
 		return fmt.Errorf("invalid forward-auth.cache-ttl %s: must be a whole number of seconds, zero or more", c.CacheTTL)
+	}
+	if c.CacheTTL > 0 && c.CacheMaxEntries < 1 {
+		return fmt.Errorf("invalid forward-auth.cache-max-entries %d: must be at least 1 when caching is enabled", c.CacheMaxEntries)
 	}
 	for _, name := range c.CacheKeyHeaders {
 		if !httpguts.ValidHeaderFieldName(strings.TrimSpace(name)) {
@@ -99,7 +107,16 @@ func NewForwardAuthenticator(cfg ForwardConfig) *ForwardAuthenticator {
 		},
 	}
 	if cfg.CacheTTL > 0 {
-		a.cache = gocache.New(cfg.CacheTTL, cfg.CacheTTL*2)
+		maxEntries := cfg.CacheMaxEntries
+		if maxEntries < 1 {
+			maxEntries = defaultCacheMaxEntries
+		}
+		// A hit must not extend an entry's lifetime, or a credential in
+		// continuous use would never be checked again.
+		a.cache = ttlcache.New(
+			ttlcache.WithCapacity[string, AuthResult](uint64(maxEntries)),
+			ttlcache.WithDisableTouchOnHit[string, AuthResult](),
+		)
 		a.cacheKeyHeaders = cacheKeyHeaderNames(cfg)
 	}
 	return a
@@ -246,8 +263,8 @@ func (a *ForwardAuthenticator) Authenticate(ctx context.Context, req *http.Reque
 	var cacheKey string
 	if a.cache != nil {
 		cacheKey = forwardCacheKey(req, requiredScope, clientIP, a.cacheKeyHeaders)
-		if cached, found := a.cache.Get(cacheKey); found {
-			return cached.(AuthResult), nil
+		if item := a.cache.Get(cacheKey); item != nil {
+			return item.Value(), nil
 		}
 	}
 
@@ -318,6 +335,8 @@ func (a *ForwardAuthenticator) Authenticate(ctx context.Context, req *http.Reque
 
 	if a.cache != nil {
 		if ttl, ok := a.cacheLifetime(resp.Header); ok {
+			// ttl is always positive: ttlcache treats zero or negative as no expiry.
+			a.cache.DeleteExpired()
 			a.cache.Set(cacheKey, result, ttl)
 		}
 	}
