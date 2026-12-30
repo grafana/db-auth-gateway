@@ -39,9 +39,9 @@ Three built-in modes cover the most common deployment scenarios:
 | Mode | Use case |
 |------|----------|
 | `trust` | In-cluster traffic — reads `X-Scope-OrgID` from the incoming request as-is. No credential validation. |
-| `forward_auth` | External traffic with any credential type. Delegates auth to a user-provided HTTP service. Language-agnostic; supports API keys, mTLS, proprietary tokens. |
+| `forward_auth` | External traffic with any credential type. Delegates auth to a user-provided HTTP service. Language-agnostic; supports API keys and proprietary tokens. |
 
-Any credential type not handled natively (static tokens, mTLS, custom APIs) belongs in a `forward_auth` service — the proxy does not need to know about it.
+Any credential type not handled natively (static tokens, custom APIs) belongs in a `forward_auth` service, which validates it. The proxy never validates credentials itself, but with auth result caching on (`--forward-auth.cache-ttl`) it does need to know which request headers carry them. The headers Grafana uses are built in, and `--forward-auth.cache-key-headers` adds any others. See [Caching Behaviour](docs/forward-auth-contract.md#caching-behaviour).
 
 ### Forward Auth contract
 

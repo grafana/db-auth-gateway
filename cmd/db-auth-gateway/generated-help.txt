@@ -15,8 +15,10 @@ Usage of ./bin/db-auth-gateway:
     	Fraction at which mutex profile vents will be reported, 0 to disable
   -enable-h2c
     	Enable h2c.  This is required for HTTP2/GRPC without TLS.
+  -forward-auth.cache-key-headers comma-separated-list-of-strings
+    	Comma-separated request headers added to the auth cache key, on top of the built-in Grafana credential headers
   -forward-auth.cache-ttl duration
-    	TTL for caching auth results (0 disables caching)
+    	TTL for caching auth results, in whole seconds (0 disables caching)
   -forward-auth.timeout duration
     	Timeout for requests to the external auth service (default 5s)
   -forward-auth.url string
