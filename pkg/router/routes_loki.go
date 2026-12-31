@@ -43,6 +43,13 @@ var LokiRulerRoutes = []Route{
 	NewRoute("/loki/api/v1/rules/{namespace}/{groupName}", []string{"GET"}, auth.ScopeRulesRead),
 	NewRoute("/loki/api/v1/rules/{namespace}/{groupName}", []string{"DELETE"}, auth.ScopeRulesWrite),
 
+	NewRoute("/api/prom/rules", []string{"GET"}, auth.ScopeRulesRead),
+	NewRoute("/api/prom/rules/{namespace}", []string{"GET"}, auth.ScopeRulesRead),
+	NewRoute("/api/prom/rules/{namespace}", []string{"POST"}, auth.ScopeRulesWrite),
+	NewRoute("/api/prom/rules/{namespace}", []string{"DELETE"}, auth.ScopeRulesWrite),
+	NewRoute("/api/prom/rules/{namespace}/{groupName}", []string{"GET"}, auth.ScopeRulesRead),
+	NewRoute("/api/prom/rules/{namespace}/{groupName}", []string{"DELETE"}, auth.ScopeRulesWrite),
+
 	// Prometheus-format ruler read endpoints
 	NewRoute("/prometheus/api/v1/rules", []string{"GET"}, auth.ScopeRulesRead),
 	NewRoute("/prometheus/api/v1/alerts", []string{"GET"}, auth.ScopeRulesRead),
